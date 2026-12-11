@@ -1,15 +1,27 @@
 const tg = window.Telegram.WebApp;
 tg.ready();
 tg.expand();
+tg.disableVerticalSwipes?.(); // иначе свайп по карте сворачивает приложение
 
 const $ = (id) => document.getElementById(id);
 const SYMBOLS = { S: '♠', H: '♥', D: '♦', C: '♣' };
-const label = (c) => (c[0] === 'T' ? '10' : c[0]) + SYMBOLS[c[1]];
+const RANKS = '6789TJQKA';
+const rankText = (c) => (c[0] === 'T' ? '10' : c[0]);
+const label = (c) => rankText(c) + SYMBOLS[c[1]];
+const PIPS = {
+  6: [[34, 24], [66, 24], [34, 50], [66, 50], [34, 76], [66, 76]],
+  7: [[34, 24], [66, 24], [50, 37], [34, 50], [66, 50], [34, 76], [66, 76]],
+  8: [[34, 24], [66, 24], [50, 37], [34, 50], [66, 50], [50, 63], [34, 76], [66, 76]],
+  9: [[34, 22], [66, 22], [34, 41], [66, 41], [50, 50], [34, 59], [66, 59], [34, 78], [66, 78]],
+  T: [[34, 22], [66, 22], [50, 31], [34, 41], [66, 41], [34, 59], [66, 59], [50, 69], [34, 78], [66, 78]],
+};
 
 const invited = tg.initDataUnsafe?.start_param;
 const roomId = invited || crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
 let socket;
 let state;
+let prev;
 let selected = null;
 
 function send(msg) {
@@ -26,29 +38,202 @@ function connect() {
   };
   socket.onmessage = (e) => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'error') return void ($('status').textContent = msg.message);
+    if (msg.type === 'error') {
+      tg.HapticFeedback?.notificationOccurred('error');
+      $('status').textContent = msg.message;
+      return void setTimeout(() => state && render(), 1500);
+    }
     if (msg.type === 'waiting') return showWaiting();
+    prev = state;
     state = msg;
     selected = null;
     render();
   };
 }
 
-function button(text, onClick, className = 'action') {
+function button(text, onClick) {
   const b = document.createElement('button');
-  b.className = className;
+  b.className = 'action';
   b.textContent = text;
   b.onclick = onClick;
   return b;
 }
 
-function card(c, onClick) {
-  const red = c[1] === 'H' || c[1] === 'D' ? ' red' : '';
-  return button(label(c), onClick, `card${red}${c === selected ? ' selected' : ''}`);
+function faceHTML(c) {
+  const s = SYMBOLS[c[1]];
+  const corner = `${rankText(c)}<small>${s}</small>`;
+  let middle;
+  if (PIPS[c[0]]) middle = PIPS[c[0]].map(([x, y]) => `<span class="pip${y > 50 ? ' flip' : ''}" style="left:${x}%;top:${y}%">${s}</span>`).join('');
+  else if (c[0] === 'A') middle = `<span class="pip ace" style="left:50%;top:50%">${s}</span>`;
+  else middle = `<div class="court"><span>${c[0]}</span><span>${s}</span></div>`;
+  return `<div class="face"><div class="corner">${corner}</div>${middle}<div class="corner bottom">${corner}</div></div>`;
+}
+
+const pose = (p) => `translate3d(${p.x}px,${p.y}px,${p.z || 0}px) rotateX(${p.tilt || 0}deg) rotate(${p.r || 0}deg) scale(${p.s || 1})`;
+
+function sizes() {
+  const W = innerWidth;
+  const H = innerHeight;
+  const w = Math.round(Math.min(W * 0.18, H * 0.11, 90));
+  const h = Math.round(w * 1.45);
+  document.documentElement.style.setProperty('--w', `${w}px`);
+  document.documentElement.style.setProperty('--h', `${h}px`);
+  const handY = H - h - 24;
+  return { W, H, w, h, handY, opponentY: 74, deck: { x: -w * 0.35, y: H * 0.44 - h / 2 }, discard: { x: W + w, y: H * 0.4, r: 80 } };
+}
+
+// Веер: n карт по центру, края чуть ниже и повёрнуты.
+function fan(i, n, S, y, dir) {
+  const step = Math.min(S.w * 0.82, (S.W - S.w - 28) / Math.max(n - 1, 1));
+  const k = i - (n - 1) / 2;
+  const spread = Math.min(5, 34 / Math.max(n, 1));
+  return { x: S.W / 2 - S.w / 2 + k * step, y: y + dir * k * k * Math.min(2.2, 40 / (n * n || 1)), r: dir * k * spread, z: i };
+}
+
+function layout(S) {
+  const list = [];
+  const g = state;
+  if (g.deckCount) {
+    // козырь лежит поперёк под колодой, колода — стопкой
+    if (g.trumpCard) list.push({ key: g.trumpCard, face: g.trumpCard, x: S.deck.x + S.w * 0.55, y: S.deck.y, r: 90, z: -2, zone: 'deck' });
+    for (let i = 0; i < Math.min(Math.ceil((g.deckCount - 1) / 3), 8); i++) {
+      list.push({ key: `d${i}`, x: S.deck.x + i * 1.2, y: S.deck.y - i * 1.6, z: i, zone: 'deck' });
+    }
+  }
+  for (let i = 0; i < g.opponentCount; i++) {
+    list.push({ key: `o${i}`, ...fan(i, g.opponentCount, S, S.opponentY, -1), s: 0.82, zone: 'opponent' });
+  }
+  const cols = Math.min(3, g.table.length);
+  const rows = Math.ceil(g.table.length / 3);
+  const areaX = S.W / 2 + S.w * 0.3; // правее колоды
+  g.table.forEach((p, i) => {
+    const row = Math.floor(i / 3);
+    const inRow = row === rows - 1 ? g.table.length - row * 3 : cols;
+    const x = areaX - S.w / 2 + ((i % 3) - (inRow - 1) / 2) * S.w * 1.2;
+    const y = S.H * 0.45 - S.h / 2 + (row - (rows - 1) / 2) * S.h * 1.3;
+    const lean = ((p.a.charCodeAt(0) * 7 + p.a.charCodeAt(1)) % 9) - 4;
+    list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, tilt: 14, zone: 'table' });
+    if (p.d) list.push({ key: p.d, face: p.d, x: x + S.w * 0.16, y: y + S.h * 0.22, r: lean + 11, z: 8, tilt: 14, zone: 'table' });
+  });
+  const order = (c) => (c[1] === g.trump ? 100 : 'SHCD'.indexOf(c[1]) * 20) + RANKS.indexOf(c[0]);
+  [...g.hand].sort((a, b) => order(a) - order(b)).forEach((c, i) => {
+    const p = { key: c, face: c, ...fan(i, g.hand.length, S, S.handY, 1), zone: 'hand' };
+    if (c === selected) p.y -= 22;
+    list.push(p);
+  });
+  return list;
+}
+
+function spawn(item, S) {
+  const el = document.createElement('div');
+  const red = item.face && (item.face[1] === 'H' || item.face[1] === 'D');
+  el.className = `card${item.face ? '' : ' back'}${red ? ' red' : ''}`;
+  el.innerHTML = item.face ? faceHTML(item.face) : '<div class="face"></div>';
+  // откуда влетает новая карта: ход соперника — сверху, добор — из колоды
+  const fromOpponent = item.zone === 'table';
+  el.style.transform = pose(fromOpponent ? { x: S.W / 2 - S.w / 2, y: S.opponentY, r: 180, z: 120 } : { ...S.deck, r: -20 });
+  $('cards').append(el);
+  el.getBoundingClientRect(); // зафиксировать старт, чтобы сработал переход
+  el.addEventListener('pointerdown', (e) => grab(e, el));
+  nodes.set(item.key, el);
+  return el;
+}
+
+function draw() {
+  const S = sizes();
+  const list = layout(S);
+  const keys = new Set(list.map((i) => i.key));
+  const taken = prev?.taking && !state.table.length;
+  const takerIsOpponent = taken && prev.attacker === prev.you;
+
+  for (const [key, el] of nodes) {
+    if (keys.has(key)) continue;
+    nodes.delete(key);
+    const wasTable = el.dataset.zone === 'table';
+    if (!wasTable) { el.remove(); continue; }
+    el.dataset.zone = 'gone';
+    el.style.zIndex = 40;
+    el.style.transform = pose(takerIsOpponent ? { x: S.W / 2 - S.w / 2, y: S.opponentY - S.h, r: 180, s: 0.8 } : S.discard);
+    setTimeout(() => el.remove(), 500);
+  }
+
+  for (const item of list) {
+    const el = nodes.get(item.key) || spawn(item, S);
+    el.dataset.zone = item.zone;
+    el.dataset.card = item.face || '';
+    el.classList.toggle('selected', item.key === selected);
+    el.style.zIndex = { deck: 1, opponent: 10, table: 20, hand: 30 }[item.zone] + (item.z + 2);
+    el.style.transform = pose(item);
+  }
+
+  $('deckCount').textContent = state.deckCount ? `${state.deckCount} · ${SYMBOLS[state.trump]}` : `козырь ${SYMBOLS[state.trump]}`;
+  $('deckCount').style.cssText = `left:${18}px;top:${S.deck.y + S.h + 14}px`;
+  $('actions').style.top = `${S.handY - 66}px`;
+}
+
+const beats = (d, a) => (d[1] === a[1] ? RANKS.indexOf(d[0]) > RANKS.indexOf(a[0]) : d[1] === state.trump);
+
+// Бросок карты: атака или отбой. target — карта, на которую её бросили.
+function play(card, target) {
+  if (state.attacker === state.you) return send({ type: 'attack', card });
+  const open = state.table.filter((p) => !p.d);
+  const aim = open.find((p) => p.a === target) || open.find((p) => beats(card, p.a)) || open[0];
+  if (aim) send({ type: 'defend', card, target: aim.a });
+}
+
+function grab(e, el) {
+  if (!state || state.over) return;
+  const { zone, card } = el.dataset;
+  if (zone === 'table') {
+    if (selected) play(selected, card);
+    return;
+  }
+  if (zone !== 'hand' || el.classList.contains('drag')) return;
+  const start = { x: e.clientX, y: e.clientY };
+  const home = el.style.transform;
+  const box = el.getBoundingClientRect();
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  let lastX = e.clientX;
+  let moved = false;
+  el.setPointerCapture(e.pointerId);
+
+  el.onpointermove = (m) => {
+    if (!moved && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 8) return;
+    moved = true;
+    el.classList.add('drag');
+    el.style.zIndex = 60;
+    const swing = Math.max(-35, Math.min(35, (m.clientX - lastX) * 2.5)); // наклон по скорости пальца
+    lastX = m.clientX;
+    const x = box.left + box.width / 2 - w / 2 + m.clientX - start.x;
+    const y = box.top + box.height / 2 - h / 2 + m.clientY - start.y;
+    el.style.transform = `translate3d(${x}px,${y}px,60px) rotateX(12deg) rotateY(${swing}deg) rotate(${swing / 4}deg) scale(1.08)`;
+  };
+
+  const finish = (u) => {
+    el.onpointermove = el.onpointerup = el.onpointercancel = null;
+    el.classList.remove('drag');
+    const thrown = u.type === 'pointerup' && start.y - u.clientY > 70;
+    if (thrown) {
+      tg.HapticFeedback?.impactOccurred('medium');
+      const under = document.elementsFromPoint(u.clientX, u.clientY).map((n) => n.closest('.card')).find((n) => n && n !== el && n.dataset.zone === 'table');
+      play(card, under?.dataset.card);
+      // если сервер не принял ход, карта вернётся в руку
+      setTimeout(() => state.hand.includes(card) && draw(), 700);
+    } else if (!moved && u.type === 'pointerup') {
+      if (state.attacker === state.you) play(card);
+      else { selected = selected === card ? null : card; draw(); }
+      return;
+    } else {
+      el.style.transform = home;
+    }
+  };
+  el.onpointerup = el.onpointercancel = finish;
 }
 
 function showWaiting() {
   $('status').textContent = 'Ждём соперника';
+  $('actions').style.top = '50%';
   $('actions').replaceChildren(button('Пригласить друга', () => {
     const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
     tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}`);
@@ -60,23 +245,7 @@ function render() {
   $('status').textContent = state.over
     ? state.loser === null ? 'Ничья' : state.loser === state.you ? 'Вы дурак' : 'Вы победили'
     : attacking ? (state.taking ? 'Соперник берёт — можно подкинуть' : 'Ваша атака') : state.taking ? 'Вы берёте' : 'Отбивайтесь';
-
-  $('opponent').replaceChildren(...Array.from({ length: state.opponentCount }, () => button('', null, 'card back')));
-  $('info').textContent = `${state.opponent} · козырь ${state.trumpCard ? label(state.trumpCard) : SYMBOLS[state.trump]} · в колоде ${state.deckCount}`;
-
-  $('table').replaceChildren(...state.table.map((p) => {
-    const div = document.createElement('div');
-    div.className = 'pair';
-    div.append(card(p.a, () => selected && send({ type: 'defend', card: selected, target: p.a })));
-    if (p.d) div.append(card(p.d));
-    return div;
-  }));
-
-  $('hand').replaceChildren(...state.hand.map((c) => card(c, () => {
-    if (attacking) return send({ type: 'attack', card: c });
-    selected = selected === c ? null : c;
-    render();
-  })));
+  $('info').textContent = `Соперник: ${state.opponent}`;
 
   const actions = [];
   if (state.over) actions.push(button('Ещё раз', () => send({ type: 'rematch' })));
@@ -86,6 +255,8 @@ function render() {
     actions.push(button('Беру', () => send({ type: 'take' })));
   }
   $('actions').replaceChildren(...actions);
+  draw();
 }
 
+addEventListener('resize', () => state && draw());
 connect();

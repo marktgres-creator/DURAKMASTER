@@ -2,19 +2,22 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Durak Master</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <header id="status">Подключение…</header>
-  <div id="opponent" class="row"></div>
-  <div id="info"></div>
-  <div id="table" class="row"></div>
-  <div id="actions" class="row"></div>
-  <div id="hand" class="row"></div>
+  <main id="board">
+    <header>
+      <div id="status">Подключение…</div>
+      <div id="info"></div>
+    </header>
+    <div id="deckCount"></div>
+    <div id="cards"></div>
+    <div id="actions"></div>
+  </main>
   <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
