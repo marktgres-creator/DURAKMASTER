@@ -1,9 +1,9 @@
-import { newGame, apply, viewFor, timeout } from './engine.js';
+import { newGame, apply, viewFor, timeout, cleanOpts } from './engine.js';
 import { verifyInitData } from './auth.js';
 
 export const TURN_MS = 30000;
 
-// Одна комната = один Durable Object.
+// Одна комната = один Durable Object: лобби, затем игра.
 export class Room {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -18,26 +18,7 @@ export class Room {
   }
 
   async load() {
-    return (await this.ctx.storage.get('room')) || { players: [], game: null };
-  }
-
-  async webSocketMessage(ws, raw) {
-    try {
-      if (typeof raw !== 'string' || raw.length > 8192) throw new Error('Неверное сообщение');
-      const msg = JSON.parse(raw);
-      if (msg.type === 'hello') return await this.hello(ws, msg);
-
-      const user = ws.deserializeAttachment();
-      if (!user) throw new Error('Нет авторизации');
-      const room = await this.load();
-      const seat = room.players.findIndex((p) => p.id === user.id);
-      if (seat < 0 || !room.game) throw new Error('Игра ещё не началась');
-      room.game = msg.type === 'rematch' && room.game.over ? newGame() : apply(room.game, seat, msg);
-      await this.save(room);
-      this.broadcast(room);
-    } catch (e) {
-      ws.send(JSON.stringify({ type: 'error', message: e.message }));
-    }
+    return (await this.ctx.storage.get('room')) || { players: [], opts: null, game: null, deadline: null };
   }
 
   // Сохраняет комнату и сбрасывает таймер хода.
@@ -57,14 +38,52 @@ export class Room {
     this.broadcast(room);
   }
 
+  async webSocketMessage(ws, raw) {
+    try {
+      if (typeof raw !== 'string' || raw.length > 8192) throw new Error('Неверное сообщение');
+      const msg = JSON.parse(raw);
+      if (msg.type === 'hello') return await this.hello(ws, msg);
+
+      const user = ws.deserializeAttachment();
+      if (!user) throw new Error('Нет авторизации');
+      const room = await this.load();
+      const seat = room.players.findIndex((p) => p.id === user.id);
+      if (seat < 0) throw new Error('Вы не в этой комнате');
+
+      if (msg.type === 'start') {
+        if (room.game && !room.game.over) throw new Error('Игра уже идёт');
+        if (!room.game && seat !== 0) throw new Error('Начать может только создатель');
+        if (room.players.length < 2) throw new Error('Нужно минимум два игрока');
+        room.game = newGame(room.players.length, room.opts);
+      } else if (msg.type === 'rematch') {
+        if (!room.game?.over) throw new Error('Партия ещё идёт');
+        room.game = newGame(room.players.length, room.opts);
+      } else {
+        if (!room.game) throw new Error('Игра ещё не началась');
+        room.game = apply(room.game, seat, msg);
+      }
+      await this.save(room);
+      this.broadcast(room);
+    } catch (e) {
+      ws.send(JSON.stringify({ type: 'error', message: e.message }));
+    }
+  }
+
   async hello(ws, msg) {
     const user = await verifyInitData(msg.initData, this.env.BOT_TOKEN);
     if (!user) throw new Error('Откройте игру через Telegram');
     const room = await this.load();
     if (!room.players.some((p) => p.id === user.id)) {
-      if (room.players.length >= 2) throw new Error('Комната занята');
+      if (!room.players.length) {
+        if (!msg.opts) throw new Error('Лобби не найдено');
+        room.opts = cleanOpts(msg.opts);
+      } else if (room.game) {
+        throw new Error('Игра уже идёт');
+      } else if (room.players.length >= room.opts.seats) {
+        throw new Error('Лобби заполнено');
+      }
       room.players.push(user);
-      if (room.players.length === 2) room.game = newGame();
+      if (room.players.length === room.opts.seats) room.game = newGame(room.players.length, room.opts);
       await this.save(room);
     }
     ws.serializeAttachment(user);
@@ -72,14 +91,17 @@ export class Room {
   }
 
   broadcast(room) {
+    const people = room.players.map((p) => ({ name: p.name, photo: p.photo }));
     for (const ws of this.ctx.getWebSockets()) {
       const user = ws.deserializeAttachment();
       const seat = room.players.findIndex((p) => p.id === user?.id);
       if (seat < 0) continue;
       const payload = room.game
-        ? { type: 'state', ...viewFor(room.game, seat), opponent: room.players[1 - seat].name, avatars: room.players.map((p) => p.photo), names: room.players.map((p) => p.name),
-          timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS }
-        : { type: 'waiting' };
+        ? {
+            type: 'state', ...viewFor(room.game, seat), players: people,
+            timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS,
+          }
+        : { type: 'lobby', opts: room.opts, players: people, you: seat };
       try {
         ws.send(JSON.stringify(payload));
       } catch {

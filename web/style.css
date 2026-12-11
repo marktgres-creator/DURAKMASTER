@@ -42,7 +42,7 @@ header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0
 
 #actions { position: absolute; right: 14px; z-index: 6; display: flex; gap: 8px; }
 #actions.center { left: 0; right: 0; justify-content: center; }
-.avatar { position: absolute; left: 14px; z-index: 6; width: 64px; text-align: center; font-size: 11px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.avatar { position: absolute; z-index: 6; width: 64px; text-align: center; font-size: 11px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
 .avatar .pic { position: relative; width: 64px; height: 64px; }
 .avatar img, .avatar .ph { position: absolute; inset: 6px; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #3b4a57; box-shadow: 0 3px 8px #0008; }
 .avatar .ph { display: flex; align-items: center; justify-content: center; font-size: 22px; }
@@ -54,3 +54,33 @@ header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0
 .action { padding: 12px 28px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 700; color: #3b2500;
   background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 4px 0 #9a6c05, 0 8px 14px #0007; }
 .action:active { transform: translateY(3px); box-shadow: 0 1px 0 #9a6c05, 0 4px 8px #0007; }
+
+.avatar .cnt { position: absolute; right: -2px; top: -2px; min-width: 20px; padding: 1px 5px; border-radius: 10px; background: #111c; font-size: 11px; }
+
+/* экраны меню и лобби */
+#screen { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; justify-content: center; gap: 14px; padding: 22px 18px;
+  padding-top: calc(22px + env(safe-area-inset-top)); touch-action: pan-y; overflow-y: auto;
+  background: radial-gradient(ellipse at 50% 20%, #1d7a4b, #0b3f26 60%, #06261a); }
+#screen.show { display: flex; }
+#screen h1 { font: 700 30px Georgia, serif; text-align: center; letter-spacing: .5px; text-shadow: 0 3px 10px #0008; }
+#screen h1 small { display: block; font: 500 13px system-ui, sans-serif; opacity: .7; letter-spacing: 0; margin-top: 4px; }
+.panel { padding: 14px; border-radius: 18px; background: #0b1f16b0; box-shadow: 0 8px 24px #0006, inset 0 0 0 1px #ffffff1f; }
+.panel h3 { font-size: 12px; font-weight: 600; opacity: .65; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 8px; }
+.me-row { display: flex; align-items: center; gap: 12px; }
+.me-row img, .me-row .ph { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #3b4a57; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.me-row b { font-size: 17px; }
+.seg { display: flex; gap: 6px; margin-bottom: 12px; }
+.seg:last-child { margin-bottom: 0; }
+.seg button { flex: 1; padding: 10px 4px; border: 0; border-radius: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #ffffff18; }
+.seg button.on { color: #3b2500; background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 3px 0 #9a6c05; }
+.seg button:disabled { opacity: .4; }
+.slots { display: flex; flex-direction: column; gap: 8px; }
+.slot { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 14px; background: #ffffff12; min-height: 52px; }
+.slot img, .slot .ph { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: #3b4a57; display: flex; align-items: center; justify-content: center; }
+.slot.empty { opacity: .45; border: 1px dashed #fff6; background: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { padding: 4px 10px; border-radius: 12px; background: #ffffff18; font-size: 13px; }
+.big { padding: 15px 28px; border: 0; border-radius: 16px; font-size: 17px; font-weight: 700; color: #3b2500; background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 5px 0 #9a6c05, 0 10px 18px #0007; }
+.big:active { transform: translateY(3px); box-shadow: 0 2px 0 #9a6c05, 0 4px 8px #0007; }
+.big.ghost { color: #fff; background: #ffffff20; box-shadow: none; }
+.err { text-align: center; color: #ffd0d0; min-height: 18px; font-size: 14px; }

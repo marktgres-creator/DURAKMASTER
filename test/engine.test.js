@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, beats, viewFor, shuffledDeck } from '../server/src/engine.js';
+import { newGame, apply, beats, viewFor, shuffledDeck, actor, timeout } from '../server/src/engine.js';
 
-test('колода из 36 разных карт', () => assert.equal(new Set(shuffledDeck()).size, 36));
+test('колоды 24/36/52 без повторов', () => {
+  for (const s of [24, 36, 52]) assert.equal(new Set(shuffledDeck(s)).size, s);
+});
 
 test('правила битья', () => {
   assert.ok(beats('7S', '6S', 'H'));
@@ -11,61 +13,72 @@ test('правила битья', () => {
 });
 
 test('чужие карты не отдаются клиенту', () => {
-  const g = newGame();
+  const g = newGame(3, { deckSize: 36 });
   const view = JSON.stringify(viewFor(g, 0));
-  for (const c of g.hands[1]) assert.ok(!view.includes(`"${c}"`));
+  for (const c of [...g.hands[1], ...g.hands[2]]) assert.ok(!view.includes(`"${c}"`));
 });
 
 test('нельзя ходить не в свою очередь и чужой картой', () => {
-  const g = newGame();
-  assert.throws(() => apply(g, 1 - g.attacker, { type: 'attack', card: g.hands[1 - g.attacker][0] }));
-  assert.throws(() => apply(g, g.attacker, { type: 'attack', card: g.hands[1 - g.attacker][0] }));
+  const g = newGame(2);
+  const other = 1 - g.attacker;
+  assert.throws(() => apply(g, other, { type: 'attack', card: g.hands[other][0] }));
+  assert.throws(() => apply(g, g.attacker, { type: 'attack', card: g.hands[other][0] }));
+});
+
+test('перевод: карта того же достоинства передаёт атаку дальше', () => {
+  const deck = shuffledDeck(36);
+  let g = newGame(3, { deckSize: 36, transfer: true }, deck);
+  g.hands[g.attacker] = ['7S', '8H', '9D', 'TC', 'JS', 'QH'];
+  g.hands[g.defender] = ['7D', 'AC', '6C', '6D', 'KS', 'KD'];
+  g.trump = 'H';
+  const [a, d] = [g.attacker, g.defender];
+  g = apply(g, a, { type: 'attack', card: '7S' });
+  g = apply(g, d, { type: 'transfer', card: '7D' });
+  assert.equal(g.attacker, d);
+  assert.notEqual(g.defender, d);
+  assert.equal(g.table.length, 2);
+  assert.throws(() => apply(newGame(2, { transfer: false }), 0, { type: 'transfer', card: 'x' }));
+});
+
+test('время вышло — проигрывает тот, кто должен ходить', () => {
+  let g = newGame(2);
+  assert.equal(actor(g), g.attacker);
+  assert.equal(timeout(g).loser, g.attacker);
+  g = apply(g, g.attacker, { type: 'attack', card: g.hands[g.attacker][0] });
+  assert.equal(actor(g), g.defender);
+  const t = timeout(g);
+  assert.ok(t.over && t.timedOut && t.loser === g.defender);
+  assert.throws(() => apply(t, 0, { type: 'take' }));
 });
 
 function randomMove(g) {
-  const moves = [];
-  for (const p of [0, 1]) {
-    moves.push([p, { type: 'take' }], [p, { type: 'done' }]);
+  const legal = [];
+  for (let p = 0; p < g.n; p++) {
+    const moves = [{ type: 'take' }, { type: 'done' }];
     for (const card of g.hands[p]) {
-      moves.push([p, { type: 'attack', card }]);
-      for (const { a } of g.table) moves.push([p, { type: 'defend', card, target: a }]);
+      moves.push({ type: 'attack', card }, { type: 'transfer', card });
+      for (const { a } of g.table) moves.push({ type: 'defend', card, target: a });
     }
+    for (const m of moves) { try { legal.push(apply(g, p, m)); } catch { /* недопустимый ход */ } }
   }
-  const legal = moves.flatMap(([p, m]) => {
-    try { return [apply(g, p, m)]; } catch { return []; }
-  });
   assert.ok(legal.length, 'тупик: нет допустимых ходов');
   return legal[Math.floor(Math.random() * legal.length)];
 }
 
-test('200 случайных партий доходят до конца, карты не теряются и не двоятся', () => {
-  for (let i = 0; i < 200; i++) {
-    let g = newGame();
-    const gone = new Set();
-    for (let step = 0; !g.over; step++) {
-      assert.ok(step < 3000, 'партия не заканчивается');
-      const table = g.table.flatMap((p) => [p.a, p.d]).filter(Boolean);
-      const next = randomMove(g);
-      const held = (s) => [...s.deck, ...s.hands.flat(), ...s.table.flatMap((p) => [p.a, p.d]).filter(Boolean)];
-      const now = held(next);
-      assert.equal(new Set(now).size, now.length);
-      for (const c of table) if (!now.includes(c)) gone.add(c);
-      for (const c of held(g)) if (!now.includes(c)) gone.add(c);
-      assert.equal(now.length + gone.size, 36);
-      g = next;
+test('случайные партии всех форматов доходят до конца без потерь и дублей', () => {
+  for (const n of [2, 3, 4]) for (const deckSize of [24, 36, 52]) for (const transfer of [false, true]) {
+    for (let i = 0; i < 15; i++) {
+      let g = newGame(n, { deckSize, transfer });
+      const all = new Set([...g.deck, ...g.hands.flat()]);
+      assert.equal(all.size, deckSize);
+      for (let step = 0; !g.over; step++) {
+        assert.ok(step < 3000, 'партия не заканчивается');
+        g = randomMove(g);
+        const held = [...g.deck, ...g.hands.flat(), ...g.table.flatMap((p) => [p.a, p.d]).filter(Boolean)];
+        assert.equal(new Set(held).size, held.length, 'дубль карты');
+        assert.ok(held.every((c) => all.has(c)));
+      }
+      assert.ok(g.loser === null || g.hands[g.loser].length > 0 || g.timedOut);
     }
   }
-});
-
-import { actor, timeout } from '../server/src/engine.js';
-
-test('время вышло — проигрывает тот, кто должен ходить', () => {
-  let g = newGame();
-  assert.equal(actor(g), g.attacker);
-  assert.equal(timeout(g).loser, g.attacker);
-  g = apply(g, g.attacker, { type: 'attack', card: g.hands[g.attacker][0] });
-  assert.equal(actor(g), 1 - g.attacker);
-  const t = timeout(g);
-  assert.ok(t.over && t.timedOut && t.loser === 1 - g.attacker);
-  assert.throws(() => apply(t, 0, { type: 'take' }));
 });

@@ -1,6 +1,7 @@
-// Подкидной дурак на двоих, 36 карт. Чистая логика без сети.
-export const RANKS = ['6', '7', '8', '9', 'T', 'J', 'Q', 'K', 'A'];
+// Дурак на 2–4 игрока: подкидной и переводной, колода 24/36/52. Чистая логика без сети.
+export const RANKS = '23456789TJQKA';
 export const SUITS = ['S', 'H', 'D', 'C'];
+const ranksFor = (size) => RANKS.slice(RANKS.length - size / 4);
 
 const rank = (c) => RANKS.indexOf(c[0]);
 const suit = (c) => c[1];
@@ -12,8 +13,8 @@ function randomInt(n) {
   return buf[0] % n;
 }
 
-export function shuffledDeck() {
-  const deck = SUITS.flatMap((s) => RANKS.map((r) => r + s));
+export function shuffledDeck(size = 36) {
+  const deck = SUITS.flatMap((s) => [...ranksFor(size)].map((r) => r + s));
   for (let i = deck.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);
     [deck[i], deck[j]] = [deck[j], deck[i]];
@@ -21,20 +22,40 @@ export function shuffledDeck() {
   return deck;
 }
 
-export function newGame(deck = shuffledDeck()) {
-  deck = [...deck];
-  const hands = [deck.splice(0, 6), deck.splice(0, 6)];
-  // Козырь — последняя карта колоды, раздаётся последней.
-  const trump = suit(deck[deck.length - 1]);
-  const trumpCard = deck[deck.length - 1];
+export function cleanOpts(o = {}) {
+  return {
+    seats: [2, 3, 4].includes(o.seats) ? o.seats : 2,
+    deckSize: [24, 36, 52].includes(o.deckSize) ? o.deckSize : 36,
+    transfer: o.transfer === true,
+  };
+}
+
+export function newGame(n = 2, opts = {}, deck) {
+  const o = cleanOpts({ ...opts, seats: n });
+  deck = deck ? [...deck] : shuffledDeck(o.deckSize);
+  const trumpCard = deck[deck.length - 1]; // лежит снизу колоды; при 4 игроках и 24 картах уходит последнему
+  const trump = suit(trumpCard);
+  const hands = Array.from({ length: n }, () => deck.splice(0, 6));
   const lowest = (h) => Math.min(...h.filter((c) => suit(c) === trump).map(rank), 99);
-  const attacker = lowest(hands[1]) < lowest(hands[0]) ? 1 : 0;
-  return { deck, hands, trump, trumpCard, table: [], attacker, taking: false, limit: 6, over: false, loser: null };
+  let attacker = 0;
+  hands.forEach((h, i) => { if (lowest(h) < lowest(hands[attacker])) attacker = i; });
+  const g = { opts: o, n, deck, hands, trump, trumpCard, table: [], attacker, defender: 0, taking: false, passed: [], over: false, loser: null, out: [] };
+  g.defender = nextActive(g, attacker);
+  return g;
 }
 
 export function beats(defence, attack, trump) {
   if (suit(defence) === suit(attack)) return rank(defence) > rank(attack);
   return suit(defence) === trump;
+}
+
+const alive = (g, p) => g.hands[p].length > 0;
+function nextActive(g, from) {
+  for (let i = 1; i <= g.n; i++) {
+    const p = (from + i) % g.n;
+    if (alive(g, p)) return p;
+  }
+  return from;
 }
 
 function remove(hand, card) {
@@ -43,71 +64,121 @@ function remove(hand, card) {
   hand.splice(i, 1);
 }
 
+// Сколько всего пар можно положить на стол.
+const limitOf = (g) => Math.min(6, g.hands[g.defender].length + g.table.filter((p) => p.d).length);
+const tableRanks = (g) => g.table.flatMap((p) => [p.a, p.d]).filter(Boolean).map((c) => c[0]);
+const attackers = (g) => [...Array(g.n).keys()].filter((p) => p !== g.defender && alive(g, p));
+
 function endRound(g, taken) {
-  const defender = 1 - g.attacker;
-  if (taken) g.hands[defender].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
+  const def = g.defender;
+  if (taken) g.hands[def].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
   g.table = [];
   g.taking = false;
-  for (const p of [g.attacker, defender]) {
-    while (g.hands[p].length < 6 && g.deck.length) g.hands[p].push(g.deck.shift());
+  g.passed = [];
+  // добор: сначала атакующие по кругу, защитник последним
+  const order = [];
+  for (let i = 0; i < g.n; i++) {
+    const p = (g.attacker + i) % g.n;
+    if (p !== def) order.push(p);
   }
-  if (!taken) g.attacker = defender;
-  g.limit = Math.min(6, g.hands[1 - g.attacker].length);
-  const empty = g.hands.map((h) => h.length === 0);
-  if (!g.deck.length && (empty[0] || empty[1])) {
+  order.push(def);
+  for (const p of order) while (g.hands[p].length < 6 && g.deck.length) g.hands[p].push(g.deck.shift());
+
+  if (!g.deck.length) {
+    for (let p = 0; p < g.n; p++) if (!alive(g, p) && !g.out.includes(p)) g.out.push(p);
+  }
+  const left = [...Array(g.n).keys()].filter((p) => alive(g, p));
+  if (!g.deck.length && left.length <= 1) {
     g.over = true;
-    g.loser = empty[0] && empty[1] ? null : empty[0] ? 1 : 0;
+    g.loser = left.length ? left[0] : null;
+    return;
   }
+  g.attacker = taken || !alive(g, def) ? nextActive(g, def) : def;
+  g.defender = nextActive(g, g.attacker);
+}
+
+// После каждого действия: не пора ли закончить раунд.
+function settle(g) {
+  if (g.over || !g.table.length) return;
+  const beaten = g.table.every((p) => p.d);
+  if (!g.hands[g.defender].length && beaten) return endRound(g, false);
+  if (!g.taking && !beaten) return;
+  const atk = attackers(g);
+  const done = g.table.length >= limitOf(g) || atk.every((p) => g.passed.includes(p));
+  if (done) endRound(g, g.taking);
 }
 
 // Возвращает новое состояние; при недопустимом ходе бросает ошибку.
 export function apply(state, player, action) {
   const g = structuredClone(state);
   if (g.over) throw new Error('Игра окончена');
-  const defender = 1 - g.attacker;
   const open = g.table.filter((p) => !p.d);
 
   switch (action.type) {
     case 'attack': {
-      if (player !== g.attacker) throw new Error('Сейчас не ваша атака');
-      if (g.table.length >= g.limit) throw new Error('Больше подкидывать нельзя');
-      const ranks = g.table.flatMap((p) => [p.a, p.d]).filter(Boolean).map((c) => c[0]);
-      if (g.table.length && !ranks.includes(action.card?.[0])) throw new Error('Такого достоинства нет на столе');
+      if (player === g.defender) throw new Error('Вы отбиваетесь');
+      if (!alive(g, player)) throw new Error('У вас нет карт');
+      if (!g.table.length && player !== g.attacker) throw new Error('Первым ходит атакующий');
+      if (g.table.length >= limitOf(g)) throw new Error('Больше подкидывать нельзя');
+      if (!g.hands[player].includes(action.card)) throw new Error('Нет такой карты');
+      if (g.table.length && !tableRanks(g).includes(action.card[0])) throw new Error('Такого достоинства нет на столе');
       remove(g.hands[player], action.card);
-      g.table.push({ a: action.card, d: null });
+      g.table.push({ a: action.card, d: null, by: player });
+      g.passed = [];
       break;
     }
     case 'defend': {
-      if (player !== defender || g.taking) throw new Error('Сейчас нельзя отбиваться');
+      if (player !== g.defender || g.taking) throw new Error('Сейчас нельзя отбиваться');
       const pair = g.table.find((p) => p.a === action.target && !p.d);
       if (!pair) throw new Error('Нечего бить');
       if (!g.hands[player].includes(action.card)) throw new Error('Нет такой карты');
       if (!beats(action.card, pair.a, g.trump)) throw new Error('Эта карта не бьёт');
       remove(g.hands[player], action.card);
       pair.d = action.card;
-      if (!g.hands[player].length && g.table.every((p) => p.d)) endRound(g, false);
+      g.passed = [];
+      break;
+    }
+    case 'transfer': {
+      if (!g.opts.transfer) throw new Error('Перевод выключен');
+      if (player !== g.defender || g.taking || !g.table.length || g.table.some((p) => p.d)) throw new Error('Перевести нельзя');
+      if (!g.hands[player].includes(action.card)) throw new Error('Нет такой карты');
+      if (action.card[0] !== g.table[0].a[0]) throw new Error('Переводить можно только картой того же достоинства');
+      const next = nextActive(g, player);
+      if (next === player || g.hands[next].length < g.table.length + 1) throw new Error('У следующего игрока мало карт');
+      remove(g.hands[player], action.card);
+      g.table.push({ a: action.card, d: null, by: player });
+      g.attacker = player;
+      g.defender = next;
+      g.passed = [];
       break;
     }
     case 'take':
-      if (player !== defender || !open.length || g.taking) throw new Error('Сейчас нельзя взять');
+      if (player !== g.defender || !open.length || g.taking) throw new Error('Сейчас нельзя взять');
       g.taking = true;
+      g.passed = [];
       break;
     case 'done':
-      if (player !== g.attacker || !g.table.length) throw new Error('Сейчас нельзя завершить ход');
+      if (player === g.defender || !g.table.length || !alive(g, player)) throw new Error('Сейчас нельзя завершить ход');
       if (!g.taking && open.length) throw new Error('Не все карты отбиты');
-      endRound(g, g.taking);
+      if (!g.passed.includes(player)) g.passed.push(player);
       break;
     default:
       throw new Error('Неизвестное действие');
   }
+  settle(g);
   return g;
 }
 
 // Чей сейчас ход (на кого идёт таймер).
 export function actor(g) {
   if (g.over) return null;
-  if (g.taking) return g.attacker;
-  return g.table.some((p) => !p.d) ? 1 - g.attacker : g.attacker;
+  if (!g.taking && g.table.some((p) => !p.d)) return g.defender;
+  if (!g.table.length) return g.attacker;
+  for (let i = 0; i < g.n; i++) {
+    const p = (g.attacker + i) % g.n;
+    if (p !== g.defender && alive(g, p) && !g.passed.includes(p)) return p;
+  }
+  return g.attacker;
 }
 
 // Время хода вышло: игрок, который должен был ходить, проигрывает.
@@ -124,16 +195,21 @@ export function timeout(state) {
 export function viewFor(g, player) {
   return {
     you: player,
+    n: g.n,
+    opts: g.opts,
     hand: g.hands[player],
-    opponentCount: g.hands[1 - player].length,
+    counts: g.hands.map((h) => h.length),
     deckCount: g.deck.length,
     trump: g.trump,
-    trumpCard: g.deck.length ? g.trumpCard : null,
+    trumpCard: g.deck.includes(g.trumpCard) ? g.trumpCard : null,
     table: g.table,
     attacker: g.attacker,
+    defender: g.defender,
     taking: g.taking,
+    passed: g.passed,
     over: g.over,
     loser: g.loser,
+    out: g.out,
     timedOut: !!g.timedOut,
     actor: actor(g),
   };
