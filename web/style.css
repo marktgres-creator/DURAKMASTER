@@ -40,7 +40,17 @@ header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0
   radial-gradient(circle, #a3202f, #5c0d18); border: 3px solid #f6efdc; }
 .selected .face { outline: 3px solid #facc15; }
 
-#actions { position: absolute; left: 0; right: 0; z-index: 6; display: flex; justify-content: center; }
+#actions { position: absolute; right: 14px; z-index: 6; display: flex; gap: 8px; }
+#actions.center { left: 0; right: 0; justify-content: center; }
+.avatar { position: absolute; left: 14px; z-index: 6; width: 64px; text-align: center; font-size: 11px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.avatar .pic { position: relative; width: 64px; height: 64px; }
+.avatar img, .avatar .ph { position: absolute; inset: 6px; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #3b4a57; box-shadow: 0 3px 8px #0008; }
+.avatar .ph { display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.avatar svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.avatar circle { fill: none; stroke-width: 4; stroke-linecap: round; }
+.avatar .track { stroke: #ffffff30; }
+.avatar .ring { stroke: #22e06b; filter: drop-shadow(0 0 4px #22e06b); }
+.avatar .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 .action { padding: 12px 28px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 700; color: #3b2500;
   background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 4px 0 #9a6c05, 0 8px 14px #0007; }
 .action:active { transform: translateY(3px); box-shadow: 0 1px 0 #9a6c05, 0 4px 8px #0007; }

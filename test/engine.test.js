@@ -56,3 +56,16 @@ test('200 случайных партий доходят до конца, кар
     }
   }
 });
+
+import { actor, timeout } from '../server/src/engine.js';
+
+test('время вышло — проигрывает тот, кто должен ходить', () => {
+  let g = newGame();
+  assert.equal(actor(g), g.attacker);
+  assert.equal(timeout(g).loser, g.attacker);
+  g = apply(g, g.attacker, { type: 'attack', card: g.hands[g.attacker][0] });
+  assert.equal(actor(g), 1 - g.attacker);
+  const t = timeout(g);
+  assert.ok(t.over && t.timedOut && t.loser === 1 - g.attacker);
+  assert.throws(() => apply(t, 0, { type: 'take' }));
+});

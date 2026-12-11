@@ -103,6 +103,23 @@ export function apply(state, player, action) {
   return g;
 }
 
+// Чей сейчас ход (на кого идёт таймер).
+export function actor(g) {
+  if (g.over) return null;
+  if (g.taking) return g.attacker;
+  return g.table.some((p) => !p.d) ? 1 - g.attacker : g.attacker;
+}
+
+// Время хода вышло: игрок, который должен был ходить, проигрывает.
+export function timeout(state) {
+  const g = structuredClone(state);
+  if (g.over) return g;
+  g.loser = actor(g);
+  g.over = true;
+  g.timedOut = true;
+  return g;
+}
+
 // То, что видит конкретный игрок: чужие карты и колода не отдаются.
 export function viewFor(g, player) {
   return {
@@ -117,5 +134,7 @@ export function viewFor(g, player) {
     taking: g.taking,
     over: g.over,
     loser: g.loser,
+    timedOut: !!g.timedOut,
+    actor: actor(g),
   };
 }

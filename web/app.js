@@ -23,6 +23,19 @@ let socket;
 let state;
 let prev;
 let selected = null;
+let handOrder = [];
+let manual = false;
+let deadlineAt = 0;
+
+// Сортировка: козыри слева, затем масти, внутри масти — от младших к старшим.
+const sortKey = (c) => (c[1] === state.trump ? 0 : 20 * (1 + 'SHCD'.indexOf(c[1]))) + RANKS.indexOf(c[0]);
+function syncOrder() {
+  const have = new Set(state.hand);
+  const kept = manual ? handOrder.filter((c) => have.has(c)) : [];
+  const fresh = state.hand.filter((c) => !kept.includes(c)).sort((x, y) => sortKey(x) - sortKey(y));
+  handOrder = manual ? [...kept, ...fresh] : fresh;
+  if (!kept.length) manual = false;
+}
 
 function send(msg) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
@@ -47,6 +60,8 @@ function connect() {
     prev = state;
     state = msg;
     selected = null;
+    deadlineAt = Date.now() + (msg.timeLeft || 0);
+    syncOrder();
     render();
   };
 }
@@ -79,7 +94,7 @@ function sizes() {
   document.documentElement.style.setProperty('--w', `${w}px`);
   document.documentElement.style.setProperty('--h', `${h}px`);
   const handY = H - h - 24;
-  return { W, H, w, h, handY, opponentY: 74, deck: { x: -w * 0.35, y: H * 0.44 - h / 2 }, discard: { x: W + w, y: H * 0.4, r: 80 } };
+  return { W, H, w, h, handY, opponentY: 100, deck: { x: -w * 0.35, y: H * 0.44 - h / 2 }, discard: { x: W + w, y: H * 0.4, r: 80 } };
 }
 
 // Веер: n карт по центру, края чуть ниже и повёрнуты.
@@ -115,8 +130,7 @@ function layout(S) {
     list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, tilt: 14, zone: 'table' });
     if (p.d) list.push({ key: p.d, face: p.d, x: x + S.w * 0.16, y: y + S.h * 0.22, r: lean + 11, z: 8, tilt: 14, zone: 'table' });
   });
-  const order = (c) => (c[1] === g.trump ? 100 : 'SHCD'.indexOf(c[1]) * 20) + RANKS.indexOf(c[0]);
-  [...g.hand].sort((a, b) => order(a) - order(b)).forEach((c, i) => {
+  handOrder.forEach((c, i) => {
     const p = { key: c, face: c, ...fan(i, g.hand.length, S, S.handY, 1), zone: 'hand' };
     if (c === selected) p.y -= 22;
     list.push(p);
@@ -159,6 +173,7 @@ function draw() {
 
   for (const item of list) {
     const el = nodes.get(item.key) || spawn(item, S);
+    if (el.classList.contains('drag')) continue; // эту карту ведёт палец
     el.dataset.zone = item.zone;
     el.dataset.card = item.face || '';
     el.classList.toggle('selected', item.key === selected);
@@ -168,7 +183,9 @@ function draw() {
 
   $('deckCount').textContent = state.deckCount ? `${state.deckCount} · ${SYMBOLS[state.trump]}` : `козырь ${SYMBOLS[state.trump]}`;
   $('deckCount').style.cssText = `left:${18}px;top:${S.deck.y + S.h + 14}px`;
-  $('actions').style.top = `${S.handY - 66}px`;
+  $('actions').style.top = `${S.handY - 62}px`;
+  $('me').style.top = `${S.handY - 86}px`;
+  $('opp').style.top = 'calc(10px + env(safe-area-inset-top))';
 }
 
 const beats = (d, a) => (d[1] === a[1] ? RANKS.indexOf(d[0]) > RANKS.indexOf(a[0]) : d[1] === state.trump);
@@ -194,36 +211,61 @@ function grab(e, el) {
   const box = el.getBoundingClientRect();
   const w = el.offsetWidth;
   const h = el.offsetHeight;
+  const S = sizes();
   let lastX = e.clientX;
-  let moved = false;
+  let mode = null; // 'throw' — бросок вверх, 'sort' — перетаскивание по руке
   el.setPointerCapture(e.pointerId);
 
   el.onpointermove = (m) => {
-    if (!moved && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 8) return;
-    moved = true;
-    el.classList.add('drag');
-    el.style.zIndex = 60;
+    const dx = m.clientX - start.x;
+    const dy = m.clientY - start.y;
+    if (!mode) {
+      if (Math.hypot(dx, dy) < 8) return;
+      mode = Math.abs(dx) > Math.abs(dy) ? 'sort' : 'throw';
+      el.classList.add('drag');
+      el.style.zIndex = 60;
+    }
     const swing = Math.max(-35, Math.min(35, (m.clientX - lastX) * 2.5)); // наклон по скорости пальца
     lastX = m.clientX;
-    const x = box.left + box.width / 2 - w / 2 + m.clientX - start.x;
-    const y = box.top + box.height / 2 - h / 2 + m.clientY - start.y;
-    el.style.transform = `translate3d(${x}px,${y}px,60px) rotateX(12deg) rotateY(${swing}deg) rotate(${swing / 4}deg) scale(1.08)`;
+    const x = box.left + box.width / 2 - w / 2 + dx;
+    if (mode === 'throw') {
+      const y = box.top + box.height / 2 - h / 2 + dy;
+      el.style.transform = `translate3d(${x}px,${y}px,60px) rotateX(12deg) rotateY(${swing}deg) rotate(${swing / 4}deg) scale(1.08)`;
+      return;
+    }
+    // сортировка: карта едет за пальцем, соседи расходятся и меняются местами
+    const y = S.handY - 14;
+    el.style.transform = `translate3d(${x}px,${y}px,40px) rotate(${swing / 3}deg) scale(1.06)`;
+    const n = handOrder.length;
+    let target = 0;
+    let best = Infinity;
+    for (let k = 0; k < n; k++) {
+      const d = Math.abs(fan(k, n, S, S.handY, 1).x + S.w / 2 - m.clientX);
+      if (d < best) { best = d; target = k; }
+    }
+    const cur = handOrder.indexOf(card);
+    if (target !== cur) {
+      handOrder.splice(cur, 1);
+      handOrder.splice(target, 0, card);
+      manual = true;
+      tg.HapticFeedback?.selectionChanged();
+      draw();
+    }
   };
 
   const finish = (u) => {
     el.onpointermove = el.onpointerup = el.onpointercancel = null;
     el.classList.remove('drag');
-    const thrown = u.type === 'pointerup' && start.y - u.clientY > 70;
-    if (thrown) {
+    if (mode === 'sort') return draw();
+    if (mode === 'throw' && u.type === 'pointerup' && start.y - u.clientY > 70) {
       tg.HapticFeedback?.impactOccurred('medium');
       const under = document.elementsFromPoint(u.clientX, u.clientY).map((n) => n.closest('.card')).find((n) => n && n !== el && n.dataset.zone === 'table');
       play(card, under?.dataset.card);
       // если сервер не принял ход, карта вернётся в руку
       setTimeout(() => state.hand.includes(card) && draw(), 700);
-    } else if (!moved && u.type === 'pointerup') {
+    } else if (!mode && u.type === 'pointerup') {
       if (state.attacker === state.you) play(card);
       else { selected = selected === card ? null : card; draw(); }
-      return;
     } else {
       el.style.transform = home;
     }
@@ -233,19 +275,43 @@ function grab(e, el) {
 
 function showWaiting() {
   $('status').textContent = 'Ждём соперника';
+  $('actions').className = 'center';
   $('actions').style.top = '50%';
+  $('me').replaceChildren();
+  $('opp').replaceChildren();
   $('actions').replaceChildren(button('Пригласить друга', () => {
     const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
     tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}`);
   }));
 }
 
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// Аватарка с зелёным кольцом: у того, чей ход, кольцо плавно убывает за время хода.
+function avatar(el, name, photo, active, ms, total) {
+  const R = 28;
+  const C = 2 * Math.PI * R;
+  const pic = photo ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((name || '?')[0])}</div>`;
+  const ring = active ? `<circle class="ring" cx="32" cy="32" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - ms / total)}"/>` : '';
+  el.innerHTML = `<div class="pic">${pic}<svg viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="${R}"/>${ring}</svg></div><div class="nm">${esc(name || '')}</div>`;
+  const c = el.querySelector('.ring');
+  if (c) {
+    c.getBoundingClientRect();
+    c.style.transition = `stroke-dashoffset ${ms}ms linear`;
+    c.style.strokeDashoffset = C;
+  }
+}
+
 function render() {
   const attacking = state.attacker === state.you;
   $('status').textContent = state.over
-    ? state.loser === null ? 'Ничья' : state.loser === state.you ? 'Вы дурак' : 'Вы победили'
+    ? state.loser === null ? 'Ничья' : state.loser === state.you ? (state.timedOut ? 'Время вышло — вы проиграли' : 'Вы дурак') : (state.timedOut ? 'Соперник не успел — вы победили' : 'Вы победили')
     : attacking ? (state.taking ? 'Соперник берёт — можно подкинуть' : 'Ваша атака') : state.taking ? 'Вы берёте' : 'Отбивайтесь';
-  $('info').textContent = `Соперник: ${state.opponent}`;
+  $('info').textContent = '';
+  $('actions').className = '';
+  const ms = Math.max(0, deadlineAt - Date.now());
+  avatar($('me'), state.names[state.you], state.avatars[state.you], state.actor === state.you, ms, state.turnMs);
+  avatar($('opp'), state.opponent, state.avatars[1 - state.you], state.actor === 1 - state.you, ms, state.turnMs);
 
   const actions = [];
   if (state.over) actions.push(button('Ещё раз', () => send({ type: 'rematch' })));
