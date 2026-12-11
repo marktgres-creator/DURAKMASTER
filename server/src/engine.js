@@ -39,7 +39,7 @@ export function newGame(n = 2, opts = {}, deck) {
   const lowest = (h) => Math.min(...h.filter((c) => suit(c) === trump).map(rank), 99);
   let attacker = 0;
   hands.forEach((h, i) => { if (lowest(h) < lowest(hands[attacker])) attacker = i; });
-  const g = { opts: o, n, deck, hands, trump, trumpCard, table: [], attacker, defender: 0, taking: false, passed: [], over: false, loser: null, out: [] };
+  const g = { opts: o, n, deck, hands, trump, trumpCard, table: [], attacker, defender: 0, taking: false, passed: [], over: false, loser: null, out: [], discarded: 0 };
   g.defender = nextActive(g, attacker);
   return g;
 }
@@ -72,6 +72,7 @@ const attackers = (g) => [...Array(g.n).keys()].filter((p) => p !== g.defender &
 function endRound(g, taken) {
   const def = g.defender;
   if (taken) g.hands[def].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
+  else g.discarded = (g.discarded || 0) + g.table.reduce((n, p) => n + (p.d ? 2 : 1), 0);
   g.table = [];
   g.taking = false;
   g.passed = [];
@@ -200,6 +201,7 @@ export function viewFor(g, player) {
     hand: g.hands[player],
     counts: g.hands.map((h) => h.length),
     deckCount: g.deck.length,
+    discarded: g.discarded || 0,
     trump: g.trump,
     trumpCard: g.deck.includes(g.trumpCard) ? g.trumpCard : null,
     table: g.table,
