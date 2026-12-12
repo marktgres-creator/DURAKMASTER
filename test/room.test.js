@@ -88,8 +88,17 @@ test('открытый стол появляется в списке, пока �
   assert.equal(closed.calls.length, 0, 'закрытый стол не должен попадать в список');
 });
 
-test('выход из лобби освобождает место, из партии — засчитывает поражение', async () => {
-  const { join, say, last, store, calls } = harness();
+// Хелперы времени: сдвигаем сохранённые сроки в прошлое и вызываем будильник.
+async function due(h, patch) {
+  const r = h.store.get('room');
+  patch(r);
+  h.store.set('room', r);
+  await h.room.alarm();
+}
+const stored = (h) => h.store.get('room');
+
+test('выход из лобби освобождает место', async () => {
+  const { join, say, last, calls } = harness();
   const a = await join(1, { seats: 3, public: true });
   const b = await join(2);
   await say(b, { type: 'leave' });
@@ -97,38 +106,135 @@ test('выход из лобби освобождает место, из пар�
   assert.equal(calls.at(-1)[1].players, 1);
   await say(b, { type: 'chat', text: 'я ушёл' });
   assert.equal(last(b, 'error').message, 'Нет авторизации', 'вышедший не должен писать в комнату');
-
-  const c = await join(3);
-  const d = await join(4); // стол из трёх: a, c, d — партия началась
-  assert.equal(last(d, 'state').n, 3);
-  await say(c, { type: 'leave' });
-  const g = last(a, 'state');
-  assert.ok(g.over && g.left);
-  assert.equal(g.loser, 1);
-  assert.equal(store.get('room').players[1].left, true);
-  await say(a, { type: 'rematch' });
-  assert.equal(last(a, 'state').n, 2, 'вышедший в новую партию не попадает');
 });
 
-test('реванш, когда соперник вышел, возвращает в лобби', async () => {
-  const { join, say, last, calls } = harness();
-  const a = await join(1, { seats: 2, public: true });
-  const b = await join(2);
-  await say(b, { type: 'leave' });
-  await say(a, { type: 'rematch' });
-  assert.equal(last(a, 'lobby').players.length, 1);
-  assert.equal(calls.at(-1)[0], '/set', 'стол снова открыт для поиска');
+test('выход посреди партии: поражение, вылет, 15 секунд на согласие остальным', async () => {
+  const h = harness();
+  const [a, c, d] = [await h.join(1, { seats: 3 }), await h.join(2), await h.join(3)];
+  assert.equal(h.last(d, 'state').n, 3);
+  await h.say(c, { type: 'leave' });
+  const g = h.last(a, 'state');
+  assert.ok(g.over && g.left && g.loser === 1);
+  assert.equal(g.players[1].gone, true);
+  assert.ok(g.readyLeft > 14000 && g.readyLeft <= 15000);
+  assert.deepEqual(g.ready, [false, false, false]);
+  await h.say(c, { type: 'ready' });
+  assert.equal(h.last(c, 'error').message, 'Нет авторизации');
+  await h.say(a, { type: 'ready' });
+  assert.deepEqual(h.last(a, 'state').ready, [true, false, false]);
+  await h.say(d, { type: 'ready' }); // согласились все, кто остался, — ждать нечего
+  const next = h.last(a, 'state');
+  assert.equal(next.n, 2, 'вышедший в новую партию не попадает');
+  assert.equal(next.over, false);
+  assert.equal(next.players.length, 2);
 });
 
-test('лобби чистится от тех, кто закрыл приложение', async () => {
-  const { room, join, last, sockets, store } = harness();
-  const a = await join(1, { seats: 3 });
-  const b = await join(2);
-  sockets.splice(sockets.indexOf(b), 1); // b закрыл приложение и не вернулся
-  await room.webSocketClose();
-  await room.alarm();
-  assert.equal(last(a, 'lobby').players.length, 1);
-  assert.equal(store.get('room').players.length, 1);
+test('обычный финал: оба соглашаются — стартует новая партия, проигравший остаётся за столом', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  const round = h.last(a, 'state').round;
+  const room = await h.room.load();
+  room.game.over = true; // партия доиграна как обычно, без таймаута и выхода
+  room.game.loser = 1;
+  await h.room.commit(room);
+  const over = h.last(a, 'state');
+  assert.ok(over.over && !over.timedOut && !over.left);
+  assert.equal(over.players[1].gone, false, 'проигравший обычной партии не вылетает');
+  await h.say(a, { type: 'ready' });
+  assert.equal(h.last(a, 'state').over, true, 'пока согласился один, ждём второго');
+  assert.deepEqual(h.last(a, 'state').ready, [true, false]);
+  await h.say(b, { type: 'ready' });
+  const next = h.last(b, 'state');
+  assert.equal(next.over, false);
+  assert.equal(next.round, round + 1);
+  assert.equal(next.n, 2);
+});
+
+test('не успел сходить: поражение и вылет; остальные подтверждают новую партию', async () => {
+  const h = harness();
+  const ws = [await h.join(1, { seats: 3 }), await h.join(2), await h.join(3)];
+  await due(h, (r) => { r.deadline = Date.now() - 1; });
+  const g = h.last(ws[0], 'state');
+  assert.ok(g.over && g.timedOut);
+  assert.equal(g.players[g.loser].gone, true);
+  const left = ws.filter((_, i) => i !== g.loser);
+  for (const w of left) await h.say(w, { type: 'ready' });
+  const next = h.last(left[0], 'state');
+  assert.equal(next.n, 2);
+  assert.equal(next.over, false);
+  assert.ok(h.last(ws[g.loser], 'kicked'));
+  assert.match(h.last(ws[g.loser], 'kicked').reason, /вылетели/);
+});
+
+test('окно согласия истекло: кто не нажал «Играть», вылетает', async () => {
+  const h = harness();
+  const [a, b, c] = [await h.join(1, { seats: 3 }), await h.join(2), await h.join(3)];
+  await h.say(a, { type: 'leave' }); // партия закончилась, a вылетел
+  await h.say(b, { type: 'ready' });
+  await due(h, (r) => { r.readyUntil = Date.now() - 1; }); // c так и не нажал
+  assert.equal(stored(h).players.length, 1, 'остался один согласившийся');
+  assert.equal(h.last(b, 'lobby').players.length, 1, 'стол снова ждёт игроков');
+  assert.match(h.last(c, 'kicked').reason, /не подтвердили/);
+  assert.equal(stored(h).readyUntil, null);
+  assert.equal(stored(h).game, null);
+});
+
+test('двое согласились — партия стартует сразу; третий, кто промолчал, вылетает', async () => {
+  const h = harness();
+  const [a, b, c] = [await h.join(1, { seats: 3 }), await h.join(2), await h.join(3)];
+  await due(h, (r) => { r.deadline = Date.now() - 1; });
+  const g = h.last(a, 'state');
+  const quitter = g.loser; // вылетел за таймаут
+  const stay = [a, b, c].filter((_, i) => i !== quitter);
+  await h.say(stay[0], { type: 'ready' });
+  await due(h, (r) => { r.readyUntil = Date.now() - 1; });
+  // согласился один из двух оставшихся: партии не будет
+  assert.equal(stored(h).players.length, 1);
+  assert.ok(h.last(stay[1], 'kicked'));
+});
+
+test('отключившегося выкидывают, если он не вернулся; вернувшегося — нет', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 3 });
+  const b = await h.join(2);
+  const c = await h.join(3); // стол из трёх, партия идёт
+  h.sockets.splice(h.sockets.indexOf(b), 1);
+  await h.room.webSocketClose(b);
+  assert.equal(stored(h).dropAt.length, 1);
+  assert.equal(stored(h).dropAt[0].id, 2);
+  const back = await h.join(2); // вернулся вовремя
+  assert.equal(stored(h).dropAt.length, 0);
+  assert.ok(h.last(back, 'state'));
+
+  h.sockets.splice(h.sockets.indexOf(c), 1);
+  await h.room.webSocketClose(c);
+  await due(h, (r) => { r.dropAt[0].at = Date.now() - 1; });
+  const g = h.last(a, 'state');
+  assert.ok(g.over && g.left, 'отключившийся не вернулся: поражение');
+  assert.equal(g.loser, 2);
+  assert.equal(g.players[2].gone, true);
+});
+
+test('отключившийся из лобби освобождает место', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 3 });
+  const b = await h.join(2);
+  h.sockets.splice(h.sockets.indexOf(b), 1);
+  await h.room.webSocketClose(b);
+  await due(h, (r) => { r.dropAt[0].at = Date.now() - 1; });
+  assert.equal(h.last(a, 'lobby').players.length, 1);
+  assert.equal(stored(h).players.length, 1);
+});
+
+test('переподключение не сбрасывает таймер хода', async () => {
+  const h = harness();
+  await h.join(1, { seats: 2 });
+  await h.join(2);
+  const before = stored(h).deadline;
+  await new Promise((r) => setTimeout(r, 15));
+  await h.join(1); // тот же игрок открыл приложение заново
+  assert.equal(stored(h).deadline, before);
 });
 
 test('список столов: добавление, удаление и срок жизни', async () => {

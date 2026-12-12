@@ -24,7 +24,6 @@ const me = tg.initDataUnsafe?.user || {};
 const urlRoom = new URLSearchParams(location.search).get('room') || '';
 let roomId = tg.initDataUnsafe?.start_param || (/^[A-Za-z0-9_-]{6,32}$/.test(urlRoom) ? urlRoom : null);
 let createOpts = null; // правила, с которыми создаём новое лобби
-let lobby = null;
 const form = { seats: 2, deckSize: 36, transfer: false, public: true };
 const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
 let socket;
@@ -34,6 +33,9 @@ let selected = null;
 let handOrder = [];
 let manual = false;
 let deadlineAt = 0;
+let readyAt = 0; // когда истекает окно согласия на новую партию
+let crownRound = -1; // для какой партии корона уже упала
+let ticker;
 let chatOpen = false;
 let unread = 0;
 
@@ -71,15 +73,13 @@ function connect() {
     if (msg.type === 'chatlog') return loadChat(msg.messages);
     if (msg.type === 'chat') return onChat(msg.msg);
     if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
+    if (msg.type === 'kicked') return onKicked(msg.reason);
     createOpts = null;
-    if (msg.type === 'lobby') {
-      lobby = msg;
-      return showLobby();
-    }
     prev = state;
-    state = msg;
+    state = msg.type === 'lobby' ? lobbyState(msg) : msg;
     selected = null;
     deadlineAt = Date.now() + (msg.timeLeft || 0);
+    readyAt = Date.now() + (msg.readyLeft || 0);
     screenEl.classList.remove('show');
     screenEl.dataset.view = '';
     mountChat($('chatSheet').querySelector('.mount'));
@@ -99,11 +99,12 @@ function onError(message) {
   setTimeout(() => state && render(), 1500);
 }
 
-function button(text, onClick) {
+function button(text, onClick, disabled = false) {
   const b = document.createElement('button');
   b.className = 'action';
   b.textContent = text;
-  b.onclick = onClick;
+  b.disabled = disabled;
+  if (onClick) b.onclick = onClick;
   return b;
 }
 
@@ -306,7 +307,13 @@ function leaveRoom() {
     send({ type: 'leave' });
     socket.close();
   }
-  socket = state = prev = lobby = roomId = createOpts = null;
+  resetLocal();
+  showMenu();
+}
+
+function resetLocal() {
+  clearInterval(ticker);
+  socket = state = prev = roomId = createOpts = null;
   selected = null;
   nodes.forEach((el) => el.remove());
   nodes.clear();
@@ -315,13 +322,13 @@ function leaveRoom() {
   chatLog.replaceChildren();
   setUnread(0);
   setChat(false);
-  showMenu();
+  $('hint').hidden = true;
 }
 
 function askLeave() {
   const text = 'Выйти из игры? Вам засчитается поражение.';
   const go = (ok) => ok && leaveRoom();
-  if (!state || state.over) return leaveRoom();
+  if (!state || state.over || state.lobby) return leaveRoom();
   if (tg.showConfirm) tg.showConfirm(text, go);
   else go(confirm(text));
 }
@@ -398,34 +405,27 @@ async function showFind() {
   findTimer = setInterval(load, 4000);
 }
 
-function showLobby() {
-  const { opts, players, you } = lobby;
-  const host = you === 0;
-  const slots = Array.from({ length: opts.seats }, (_, i) => {
-    const p = players[i];
-    if (!p) return '<div class="slot empty">Ждём игрока…</div>';
-    const tags = `${i === 0 ? ' <span style="opacity:.6">· создатель</span>' : ''}${i === you ? ' <span style="opacity:.6">· вы</span>' : ''}`;
-    return `<div class="slot">${photoOf(p)}<b>${esc(p.name)}${tags}</b></div>`;
-  }).join('');
-  // Экран собираем один раз, дальше меняем только верхнюю часть: иначе чат терял бы введённый текст и фокус.
-  if (screenEl.dataset.view !== 'lobby') {
-    setScreen(`${SCREEN_HEAD}<div id="lobbyBody"></div><div class="panel chatpanel"><h3>Чат</h3></div>`);
-    screenEl.dataset.view = 'lobby';
-    mountChat(screenEl.querySelector('.chatpanel'));
+// Лобби — это сам стол: места игроков и пустые круги на месте тех, кого ещё нет. Строим то же состояние, что у партии, только без карт.
+function lobbyState(msg) {
+  const n = msg.opts.seats;
+  return { lobby: true, n, you: msg.you, opts: msg.opts, players: msg.players, hand: [], counts: Array(n).fill(0), table: [], deckCount: 0, discarded: 0, trump: 'S', trumpCard: null,
+    attacker: 0, defender: 1, taking: false, passed: [], over: false, loser: null, out: [], actor: -1, turnMs: 0, timeLeft: 0, ready: [], readyLeft: 0 };
+}
+
+function invite() {
+  const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
+  tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
+}
+
+// Нас выкинули из-за стола (не успел сходить, отключился, не подтвердил новую партию): сообщаем и уходим в меню.
+function onKicked(reason) {
+  clearTimeout(reconnect);
+  if (socket) {
+    socket.onclose = null;
+    socket.close();
   }
-  $('lobbyBody').innerHTML = `
-    <div class="panel"><div class="chips"><span>${modeLabel(opts)}</span><span>${opts.deckSize} карт</span><span>${opts.public ? 'Открытый стол' : 'По приглашению'}</span></div></div>
-    <div class="panel"><h3>Игроки ${players.length}/${opts.seats}</h3><div class="slots">${slots}</div></div>
-    <button class="big ghost" id="invite">Пригласить друзей</button>
-    ${host ? `<button class="big" id="start" ${players.length < 2 ? 'disabled style="opacity:.5"' : ''}>Начать игру</button>` : '<div class="err" style="color:#fff9">Ждём, пока создатель начнёт игру</div>'}
-    <button class="big ghost" id="leave">Выйти</button>
-    <div class="err"></div>`;
-  $('invite').onclick = () => {
-    const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
-    tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
-  };
-  if (host) $('start').onclick = () => send({ type: 'start' });
-  $('leave').onclick = leaveRoom;
+  resetLocal();
+  showMessage(reason, true);
 }
 
 function faceHTML(c) {
@@ -454,7 +454,7 @@ function sizes() {
   const barH = $('bar').offsetHeight;
   const top = parseFloat(getComputedStyle($('safe')).paddingTop) || 0;
   const handY = H - barH - Math.round(h * 0.78); // нижняя часть карт уходит под панель
-  const cy = (top + 120 + handY - 42) / 2; // середина стола между соперниками и рукой
+  const cy = (top + 126 + handY - 42) / 2; // середина стола между соперниками и рукой
   return { W, H, w, h, barH, top, handY, cy, deck: { x: -w * 0.5, y: cy - h / 2 }, pile: { x: W - w * 0.52, y: cy - h / 2 } };
 }
 
@@ -473,7 +473,7 @@ function seatSpots(S) {
   for (let rel = 1; rel < n; rel++) {
     const seat = (state.you + rel) % n;
     const cx = (S.W * rel) / n;
-    spots[seat] = { cx, top: S.top + 18, fx: cx, fy: S.top + 42, fw: (S.W / n) * 0.9, s: 0.58 };
+    spots[seat] = { cx, top: S.top + 24, fx: cx, fy: S.top + 48, fw: (S.W / n) * 0.9, s: 0.58 };
   }
   spots[state.you] = { cx: S.W / 2, top: S.H - S.barH - 18, fx: S.W / 2, fy: S.H + 40, fw: 0, s: 1, me: true };
   return spots;
@@ -583,8 +583,10 @@ function draw() {
 
   const suit = SYMBOLS[state.trump];
   const red = state.trump === 'H' || state.trump === 'D' ? ' class="red"' : '';
+  $('deckCount').hidden = !!state.lobby;
   $('deckCount').innerHTML = state.deckCount ? `${state.deckCount} · <span${red}>${suit}</span>` : `козырь <span${red}>${suit}</span>`;
   $('deckCount').style.top = `${S.deck.y + S.h + 12}px`;
+  $('hint').style.top = `${S.cy}px`;
   $('status').style.top = `${S.handY - 40}px`;
   for (const [seat, sp] of Object.entries(spots)) {
     const el = $(`av${seat}`);
@@ -683,13 +685,25 @@ function grab(e, el) {
 
 // Плитка-аватарка: у того, чей ход, зелёное кольцо по контуру плавно убывает за время хода и краснеет к концу.
 const ICON_SHIELD = '<svg class="role" viewBox="0 0 22 22"><path d="M11 1.5 19 4.5v6.4c0 4.7-3.4 8-8 9.6-4.6-1.6-8-4.9-8-9.6V4.5Z" fill="#4aa3ff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><path d="M11 5.5v11M6.5 10h9" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".8"/></svg>';
-function avatar(el, p, active, ms, total, count, defending) {
-  const ring = active ? `<rect class="ring" x="2" y="2" width="60" height="60" rx="16" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - ms / total)}" style="animation:ringcolor ${total}ms linear -${total - ms}ms forwards"/>` : '';
-  el.innerHTML = `<div class="pic">${photoOf(p)}${count == null ? '' : `<b class="cnt">${count}</b>`}${defending ? ICON_SHIELD : ''}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div></div>`;
+const ICON_TICK = '<svg class="role" viewBox="0 0 22 22"><circle cx="11" cy="11" r="10" fill="#34c759" stroke="#fff" stroke-width="1.6"/><path d="M6.3 11.4l3.3 3.3 6-6.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+// Колпак дурака: падает на аватарку проигравшего.
+const CROWN = `<svg viewBox="0 -2 64 50"><path d="M9 36C5 28 1 20 5 10C10 15 17 23 21 36Z" fill="#e8334a" stroke="#1d2440" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M55 36C59 28 63 20 59 10C54 15 47 23 43 36Z" fill="#3a7bd5" stroke="#1d2440" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M21 36C19 24 25 12 32 4C39 12 45 24 43 36Z" fill="#ffd23f" stroke="#1d2440" stroke-width="2.6" stroke-linejoin="round"/>
+  <rect x="7" y="34" width="50" height="11" rx="5.5" fill="#f0a31a" stroke="#1d2440" stroke-width="2.6"/>
+  <circle cx="19" cy="39.5" r="2.1" fill="#e8334a"/><circle cx="32" cy="39.5" r="2.1" fill="#3a7bd5"/><circle cx="45" cy="39.5" r="2.1" fill="#3fb950"/>
+  <g fill="#ffd84a" stroke="#1d2440" stroke-width="2"><circle cx="5" cy="9" r="3.6"/><circle cx="32" cy="3.5" r="3.6"/><circle cx="59" cy="9" r="3.6"/></g></svg>`;
+const EMPTY_SEAT = '<div class="pic"><div class="void"><span>+</span></div></div>';
+
+function avatar(el, p, o) {
+  const ring = o.active ? `<rect class="ring" x="2" y="2" width="60" height="60" rx="16" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - o.ms / o.total)}" style="animation:ringcolor ${o.total}ms linear -${o.total - o.ms}ms forwards"/>` : '';
+  const badge = o.defending ? ICON_SHIELD : o.ready ? ICON_TICK : '';
+  const crown = o.crown ? `<div class="crown${o.drop ? ' drop' : ''}">${CROWN}</div>` : '';
+  el.innerHTML = `<div class="pic">${photoOf(p)}${o.count == null ? '' : `<b class="cnt">${o.count}</b>`}${badge}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div>${crown}</div>`;
   const c = el.querySelector('.ring');
   if (c) {
     c.getBoundingClientRect();
-    c.style.transition = `stroke-dashoffset ${ms}ms linear`;
+    c.style.transition = `stroke-dashoffset ${o.ms}ms linear`;
     c.style.strokeDashoffset = 100;
   }
 }
@@ -697,12 +711,14 @@ function avatar(el, p, active, ms, total, count, defending) {
 
 function statusText() {
   const s = state;
-  const name = (p) => s.players[p].name;
+  const name = (p) => s.players[p]?.name || '';
+  if (s.lobby) return s.players.length < 2 ? 'Ждём игроков' : s.you === 0 ? 'Можно начинать' : 'Ждём начала игры';
   if (s.over) {
-    if (s.left) return s.loser === s.you ? 'Вы вышли из игры' : `${name(s.loser)} вышел${s.n === 2 ? ' — вы победили' : ' — он дурак'}`;
+    if (s.players[s.you]?.gone) return 'Вы вылетели со стола';
+    if (s.left) return s.loser === s.you ? 'Вы вышли из игры' : s.n === 2 ? 'Соперник вышел — вы победили' : `Игрок ${name(s.loser)} вышел и вылетает`;
     if (s.loser === null) return 'Ничья';
-    if (s.loser === s.you) return s.timedOut ? 'Время вышло — вы проиграли' : 'Вы дурак';
-    if (s.timedOut) return `${name(s.loser)} не успел${s.n === 2 ? ' — вы победили' : ''}`;
+    if (s.timedOut) return s.loser === s.you ? 'Время вышло — вы вылетаете со стола' : s.n === 2 ? 'Соперник не успел — вы победили' : `Игрок ${name(s.loser)} не успел и вылетает`;
+    if (s.loser === s.you) return 'Вы дурак';
     return s.n === 2 ? 'Вы победили' : `Дурак — ${name(s.loser)}`;
   }
   if (isDefender()) return s.taking ? 'Вы берёте' : s.opts.transfer ? 'Отбивайтесь или переводите' : 'Отбивайтесь';
@@ -713,28 +729,73 @@ function statusText() {
 
 function renderAvatars() {
   const box = $('avatars');
-  state.players.forEach((p, seat) => {
+  box.querySelectorAll('.avatar').forEach((el) => { if (Number(el.id.slice(2)) >= state.n) el.remove(); });
+  const drop = crownRound !== state.round; // корона падает один раз за партию, а не при каждом обновлении
+  for (let seat = 0; seat < state.n; seat++) {
     let el = $(`av${seat}`);
     if (!el) {
       el = document.createElement('div');
       el.id = `av${seat}`;
       box.append(el);
     }
-    el.className = `avatar ${seat === state.you ? 'me' : 'opp'}`;
-    const ms = Math.max(0, deadlineAt - Date.now());
-    avatar(el, p, state.actor === seat, ms, state.turnMs, seat === state.you ? null : state.counts[seat], !state.over && seat === state.defender);
-  });
+    const p = state.players[seat];
+    if (!p) { // место свободно — пустой круг, по нажатию зовём друзей
+      el.className = 'avatar empty';
+      el.innerHTML = EMPTY_SEAT;
+      el.onclick = invite;
+      continue;
+    }
+    el.onclick = null;
+    el.className = `avatar ${seat === state.you ? 'me' : 'opp'}${p.gone ? ' gone' : ''}`;
+    avatar(el, p, {
+      active: state.actor === seat,
+      ms: Math.max(0, deadlineAt - Date.now()),
+      total: state.turnMs,
+      count: seat === state.you || state.lobby ? null : state.counts[seat],
+      defending: !state.over && !state.lobby && seat === state.defender,
+      ready: state.over && !!state.ready[seat],
+      crown: state.over && state.loser === seat,
+      drop,
+    });
+  }
+  if (state.over) crownRound = state.round;
+}
+
+// Надпись по центру стола: пока ждём игроков и пока идёт отсчёт согласия на новую партию.
+function renderHint() {
+  const s = state;
+  const el = $('hint');
+  let html = '';
+  if (s.lobby) {
+    html = `<b>Игроки: ${s.players.length} из ${s.n}</b><span>${modeLabel(s.opts)} · ${s.opts.deckSize} карт · ${s.opts.public ? 'открытый стол' : 'по приглашению'}</span>`;
+  } else if (s.over && s.readyLeft) {
+    const gone = s.players[s.you]?.gone;
+    html = gone ? '<b>Вы вылетели со стола</b><span>Загляните в меню и найдите новую игру</span>'
+      : `<b>${s.ready[s.you] ? 'Ждём остальных' : 'Играем ещё?'}</b><div class="count" id="count"></div><span>Кто не нажмёт «Играть», вылетает из-за стола</span>`;
+  }
+  el.hidden = !html;
+  el.innerHTML = html;
+  clearInterval(ticker);
+  if (!$('count')) return;
+  const paint = () => { if ($('count')) $('count').textContent = Math.max(0, Math.ceil((readyAt - Date.now()) / 1000)); };
+  paint();
+  ticker = setInterval(paint, 250);
 }
 
 function render() {
   const s = state;
   $('status').textContent = statusText();
   renderAvatars();
+  renderHint();
 
   const actions = [];
   const open = s.table.some((p) => !p.d);
-  if (s.over) actions.push(button('Ещё раз', () => send({ type: 'rematch' })));
-  else if (isDefender()) {
+  if (s.lobby) {
+    if (s.you === 0) actions.push(button('Начать', () => send({ type: 'start' }), s.players.length < 2));
+    actions.push(button('Пригласить', invite));
+  } else if (s.over) {
+    if (!s.players[s.you]?.gone && s.readyLeft) actions.push(s.ready[s.you] ? button('Ждём остальных…', null, true) : button('Играть', () => send({ type: 'ready' })));
+  } else if (isDefender()) {
     if (selected && canTransfer(selected)) actions.push(button('Перевести', () => send({ type: 'transfer', card: selected })));
     if (!s.taking && open) actions.push(button('Беру', () => send({ type: 'take' })));
   } else if (s.table.length && (s.taking || !open) && !s.passed.includes(s.you) && s.counts[s.you] > 0) {
