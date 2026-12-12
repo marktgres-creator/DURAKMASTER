@@ -17,3 +17,13 @@ jobs:
           secrets: BOT_TOKEN
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      - name: Register Telegram webhook and commands
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          SERVER_URL: ${{ vars.SERVER_URL }}
+        run: |
+          # секрет webhook выводится из токена так же, как в server/src/bot.js
+          SECRET=$(printf '%s' "${BOT_TOKEN}:webhook" | sha256sum | cut -d' ' -f1)
+          api() { curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/$1" -H 'content-type: application/json' -d "$2" | jq -e '.ok' > /dev/null; }
+          api setWebhook "$(jq -nc --arg url "${SERVER_URL%/}/bot" --arg s "$SECRET" '{url: $url, secret_token: $s, allowed_updates: ["message"]}')"
+          api setMyCommands '{"commands":[{"command":"start","description":"Открыть игру"}]}'
