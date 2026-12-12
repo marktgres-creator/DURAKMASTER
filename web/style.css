@@ -11,10 +11,6 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
 #board::after { content: ''; position: absolute; inset: 9px; border-radius: 30px; pointer-events: none; opacity: .18;
   background: repeating-radial-gradient(circle at 30% 20%, #fff 0 .5px, #0000 .5px 3px); }
 
-header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center; z-index: 5; pointer-events: none; }
-#status { display: inline-block; padding: 6px 18px; border-radius: 20px; background: #0007; font-weight: 600; box-shadow: 0 3px 10px #0006; }
-#info { margin-top: 4px; font-size: 13px; opacity: .8; }
-#deckCount { position: absolute; z-index: 5; font-size: 13px; font-weight: 700; text-shadow: 0 1px 3px #000; }
 #cards { position: absolute; inset: 0; perspective: 900px; z-index: 2; }
 
 .card { position: absolute; left: 0; top: 0; width: var(--w); height: var(--h); transform-style: preserve-3d; cursor: pointer;
@@ -40,22 +36,10 @@ header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0
   radial-gradient(circle, #a3202f, #5c0d18); border: 3px solid #f6efdc; }
 .selected .face { outline: 3px solid #facc15; }
 
-#actions { position: absolute; right: 14px; z-index: 6; display: flex; gap: 8px; }
-#actions.center { left: 0; right: 0; justify-content: center; }
-.avatar { position: absolute; z-index: 6; width: 64px; text-align: center; font-size: 11px; font-weight: 600; text-shadow: 0 1px 3px #000; pointer-events: none; }
-.avatar .pic { position: relative; width: 64px; height: 64px; }
-.avatar img, .avatar .ph { position: absolute; inset: 6px; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #3b4a57; box-shadow: 0 3px 8px #0008; }
-.avatar .ph { display: flex; align-items: center; justify-content: center; font-size: 22px; }
-.avatar svg { position: absolute; inset: 0; transform: rotate(-90deg); }
-.avatar circle { fill: none; stroke-width: 4; stroke-linecap: round; }
-.avatar .track { stroke: #ffffff30; }
-.avatar .ring { stroke: #22e06b; filter: drop-shadow(0 0 4px #22e06b); }
-.avatar .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 .action { padding: 12px 28px; border: 0; border-radius: 14px; font-size: 16px; font-weight: 700; color: #3b2500;
   background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 4px 0 #9a6c05, 0 8px 14px #0007; }
 .action:active { transform: translateY(3px); box-shadow: 0 1px 0 #9a6c05, 0 4px 8px #0007; }
 
-.avatar .cnt { position: absolute; right: -2px; top: -2px; min-width: 20px; padding: 1px 5px; border-radius: 10px; background: #111c; font-size: 11px; }
 
 /* экраны меню и лобби */
 #screen { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; justify-content: center; gap: 14px; padding: 22px 18px;
@@ -84,3 +68,97 @@ header { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0
 .big:active { transform: translateY(3px); box-shadow: 0 2px 0 #9a6c05, 0 4px 8px #0007; }
 .big.ghost { color: #fff; background: #ffffff20; box-shadow: none; }
 .err { text-align: center; color: #ffd0d0; min-height: 18px; font-size: 14px; }
+
+/* ---------- раскладка стола: соперники сверху, колода слева, сброс справа, рука и панель внизу ---------- */
+#safe { position: absolute; visibility: hidden; padding-top: env(safe-area-inset-top); }
+#status { position: absolute; left: 50%; transform: translateX(-50%); z-index: 7; max-width: calc(100% - 24px); padding: 6px 16px; border-radius: 18px;
+  background: #0009; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 3px 10px #0006; pointer-events: none; }
+#deckCount { position: absolute; z-index: 5; left: 8px; padding: 2px 9px; border-radius: 12px; background: #0008; font-size: 13px; font-weight: 700; pointer-events: none; }
+#deckCount .red { color: #ff7a85; }
+
+/* нижняя панель — деревянный борт: карты в руке заходят под него */
+#bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 88px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: repeating-linear-gradient(92deg, #0000 0 7px, #0000001c 7px 9px), linear-gradient(180deg, #4a2512, #2a1308);
+  border-top: 2px solid #d8b45a99; box-shadow: 0 -8px 22px #000a; }
+#bar .spacer { flex: none; width: 76px; }
+#actions { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+#actions .action { max-width: 100%; padding: 10px 16px; font-size: 16px; white-space: nowrap; }
+#tools { flex: 1; display: flex; gap: 8px; justify-content: flex-end; }
+.tool { position: relative; width: 46px; height: 46px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff;
+  background: radial-gradient(circle at 35% 30%, #3d5448, #14241c); box-shadow: inset 0 0 0 2px #d8b45a88, 0 4px 8px #0008; }
+.tool:active { transform: translateY(2px); }
+.tool svg { width: 32px; height: 32px; }
+.badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ff4d4d;
+  font: 700 11px/18px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 4px #0008; }
+
+/* аватарки-плитки с кольцом таймера по контуру */
+.avatar { position: absolute; z-index: 6; width: 64px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+.avatar .pic { position: relative; width: 64px; height: 64px; }
+.avatar img, .ph { object-fit: cover; background: #3b4a57; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.avatar img, .avatar .ph { position: absolute; inset: 4px; width: 56px; height: 56px; border-radius: 13px; font-size: 24px; box-shadow: 0 3px 8px #0008; }
+.ph.bot { background: #26364f; }
+.ph.bot svg { width: 72%; height: 72%; }
+.avatar .ringsvg { position: absolute; inset: 0; width: 64px; height: 64px; }
+.avatar rect { fill: none; stroke-width: 4; }
+.avatar .track { stroke: #ffffff30; }
+.avatar .ring { stroke: #22e06b; stroke-linecap: round; filter: drop-shadow(0 0 4px #22e06b); }
+.avatar .nm { position: absolute; left: 4px; right: 4px; bottom: 4px; padding: 9px 3px 2px; border-radius: 0 0 13px 13px; background: linear-gradient(#0000, #000c);
+  font-size: 11px; font-weight: 700; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar .cnt { position: absolute; right: -5px; top: -5px; z-index: 2; min-width: 22px; padding: 1px 6px; border-radius: 11px; background: #111d; box-shadow: 0 0 0 1.5px #fff4; font-size: 12px; font-weight: 700; text-align: center; }
+.avatar .role { position: absolute; left: -6px; top: -6px; z-index: 2; width: 22px; height: 22px; filter: drop-shadow(0 1px 2px #000a); }
+@keyframes ringcolor { 0%, 62% { stroke: #22e06b; } 82% { stroke: #f0b414; } 100% { stroke: #ff4d4d; } }
+
+/* реакции и реплики над аватарками */
+.react { position: absolute; z-index: 9; width: 64px; height: 64px; padding: 3px; border-radius: 50%; background: #0b1f16d9; box-shadow: 0 6px 16px #0008, inset 0 0 0 2px #d8b45a99;
+  pointer-events: none; animation: pop 2.6s cubic-bezier(.2, .9, .3, 1) forwards; }
+.react .stk { width: 100%; height: 100%; display: block; }
+@keyframes pop { 0% { transform: scale(.2) translateY(14px); opacity: 0; } 12% { transform: scale(1.18); opacity: 1; } 22% { transform: scale(1); } 82% { opacity: 1; }
+  100% { transform: translateY(-16px) scale(1); opacity: 0; } }
+.say-bubble { position: absolute; z-index: 9; max-width: 190px; padding: 7px 11px; border-radius: 14px; background: #fffdf6; color: #17181c; font-size: 13px; line-height: 1.25;
+  box-shadow: 0 6px 16px #0007; pointer-events: none; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  animation: sayfade 3.8s ease forwards; }
+@keyframes sayfade { 0% { opacity: 0; transform: translateY(6px) scale(.9); } 8% { opacity: 1; transform: none; } 86% { opacity: 1; } 100% { opacity: 0; } }
+
+#reactPanel { position: absolute; z-index: 9; right: 10px; width: min(264px, calc(100% - 20px)); padding: 8px; border-radius: 20px; background: #0b1f16fa;
+  box-shadow: 0 10px 30px #000a, inset 0 0 0 1px #ffffff25; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; transform-origin: 90% 100%; animation: panel .16s ease-out; }
+#reactPanel[hidden] { display: none; }
+@keyframes panel { from { opacity: 0; transform: scale(.85); } }
+#reactPanel button { padding: 4px; border: 0; border-radius: 14px; background: none; }
+#reactPanel button:active { background: #ffffff22; transform: scale(.94); }
+#reactPanel .stk { width: 100%; display: block; }
+
+/* чат: в лобби — панель, в игре — выезжающая снизу шторка, чтобы не закрывать стол */
+.chat { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; }
+.chat .log { flex: 1; min-height: 110px; overflow-y: auto; touch-action: pan-y; display: flex; flex-direction: column; gap: 6px; }
+.chat .log:empty::before { content: 'Здесь пока тихо'; margin: auto; font-size: 13px; opacity: .45; }
+.msg { align-self: flex-start; max-width: 86%; padding: 6px 11px; border-radius: 14px 14px 14px 4px; background: #ffffff1c; font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.msg b { display: block; font-size: 11px; opacity: .6; margin-bottom: 1px; }
+.msg.mine { align-self: flex-end; border-radius: 14px 14px 4px 14px; background: #f0b41438; }
+.say { display: flex; gap: 8px; }
+.say input { flex: 1; min-width: 0; padding: 11px 14px; border: 0; border-radius: 14px; background: #ffffff1c; color: #fff; font-size: 16px; outline: none; user-select: text; -webkit-user-select: text; }
+.say input::placeholder { color: #fff7; }
+.say button { flex: none; width: 48px; border: 0; border-radius: 14px; display: flex; align-items: center; justify-content: center; background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 3px 0 #9a6c05; }
+.say button:active { transform: translateY(2px); box-shadow: 0 1px 0 #9a6c05; }
+.say svg { width: 22px; height: 22px; }
+.panel .chat .log { flex: none; height: 150px; }
+#chatShade { position: fixed; inset: 0; z-index: 14; background: #0006; opacity: 0; pointer-events: none; transition: opacity .2s; }
+#chatShade.on { opacity: 1; pointer-events: auto; }
+#chatSheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; height: min(60%, 500px); display: flex; flex-direction: column; gap: 4px; padding: 6px 14px calc(12px + env(safe-area-inset-bottom));
+  border-radius: 22px 22px 0 0; background: #0b1f16f5; box-shadow: 0 -10px 30px #000a, inset 0 1px 0 #ffffff25; transform: translateY(110%); transition: transform .26s cubic-bezier(.2, .85, .25, 1); }
+#chatSheet.open { transform: none; }
+#chatSheet header { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 4px; font-size: 16px; }
+#chatSheet header button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #ffffff1c; color: #fff; font-size: 22px; line-height: 1; }
+#chatSheet .mount { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* лобби: слоты с ботами */
+.slot b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .ph { border-radius: 12px; font-size: 18px; }
+.slot img { border-radius: 12px; }
+.mini { flex: none; padding: 7px 12px; border: 0; border-radius: 12px; font-size: 13px; font-weight: 700; color: #fff; background: #ffffff22; }
+.mini.add { color: #3b2500; background: linear-gradient(#ffe680, #f0b414); }
+.slot.empty { justify-content: space-between; }
+#screen > :first-child { margin-top: auto; }
+#screen > :last-child { margin-bottom: auto; }
+#screen { justify-content: flex-start; }
+#lobbyBody { display: flex; flex-direction: column; gap: 14px; }

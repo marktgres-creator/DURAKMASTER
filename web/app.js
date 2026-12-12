@@ -22,6 +22,7 @@ const PIPS = {
 const me = tg.initDataUnsafe?.user || {};
 let roomId = tg.initDataUnsafe?.start_param || null;
 let createOpts = null; // правила, с которыми создаём новое лобби
+let createSolo = false; // true — свободные места займут боты и партия начнётся сразу
 let lobby = null;
 const form = { seats: 2, deckSize: 36, transfer: false };
 const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
@@ -32,9 +33,15 @@ let selected = null;
 let handOrder = [];
 let manual = false;
 let deadlineAt = 0;
+let chatOpen = false;
+let unread = 0;
 
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const photoOf = (p) => (p?.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((p?.name || '?')[0])}</div>`);
+const BOT_FACE = '<svg viewBox="0 0 32 32"><path d="M16 9V5" stroke="#1d2440" stroke-width="2"/><circle cx="16" cy="4" r="2.2" fill="#ffd23f" stroke="#1d2440" stroke-width="1.5"/><rect x="5" y="9" width="22" height="17" rx="6" fill="#8fb3ff" stroke="#1d2440" stroke-width="2"/><circle cx="11.5" cy="16.5" r="2.6" fill="#fff"/><circle cx="20.5" cy="16.5" r="2.6" fill="#fff"/><path d="M12 22h8" stroke="#1d2440" stroke-width="2" stroke-linecap="round"/></svg>';
+const photoOf = (p) => {
+  if (p?.bot) return `<div class="ph bot">${BOT_FACE}</div>`;
+  return p?.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((p?.name || '?')[0])}</div>`;
+};
 
 // Сортировка: козыри слева, затем масти, внутри масти — от младших к старшим.
 const sortKey = (c) => (c[1] === state.trump ? 0 : 20 * (1 + 'SHCD'.indexOf(c[1]))) + RANKS.indexOf(c[0]);
@@ -53,7 +60,7 @@ function send(msg) {
 function connect() {
   if (!window.CONFIG.SERVER_URL) return void showMessage('Сервер не настроен');
   socket = new WebSocket(`${window.CONFIG.SERVER_URL.replace(/^http/, 'ws')}/room/${roomId}`);
-  socket.onopen = () => send({ type: 'hello', initData: tg.initData, opts: createOpts });
+  socket.onopen = () => send({ type: 'hello', initData: tg.initData, opts: createOpts, solo: createSolo });
   socket.onclose = () => {
     if (!state) showMessage('Подключение…');
     $('status').textContent = 'Переподключение…';
@@ -62,7 +69,11 @@ function connect() {
   socket.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'error') return onError(msg.message);
+    if (msg.type === 'chatlog') return loadChat(msg.messages);
+    if (msg.type === 'chat') return onChat(msg.msg);
+    if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
     createOpts = null;
+    createSolo = false;
     if (msg.type === 'lobby') {
       lobby = msg;
       return showLobby();
@@ -71,7 +82,9 @@ function connect() {
     state = msg;
     selected = null;
     deadlineAt = Date.now() + (msg.timeLeft || 0);
-    $('screen').classList.remove('show');
+    screenEl.classList.remove('show');
+    screenEl.dataset.view = '';
+    mountChat($('chatSheet').querySelector('.mount'));
     syncOrder();
     render();
   };
@@ -97,13 +110,160 @@ function button(text, onClick) {
 }
 
 
+// ---------- чат ----------
+// Одна панель чата на всё приложение: в лобби она стоит на экране, в игре переезжает в шторку.
+const ICON_SEND = '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2500" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
+const ICON_CHAT = '<svg viewBox="0 0 32 32"><path d="M6 6h20a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H16l-6 5v-5H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" fill="#fffdf6" stroke="#1d2440" stroke-width="2.2" stroke-linejoin="round"/><circle cx="10.5" cy="14.5" r="1.8" fill="#1d2440"/><circle cx="16" cy="14.5" r="1.8" fill="#1d2440"/><circle cx="21.5" cy="14.5" r="1.8" fill="#1d2440"/></svg>';
+const chatBox = document.createElement('div');
+chatBox.className = 'chat';
+chatBox.innerHTML = `<div class="log"></div><div class="say"><input maxlength="200" placeholder="Сообщение…" enterkeyhint="send" autocomplete="off"><button type="button" aria-label="Отправить">${ICON_SEND}</button></div>`;
+const chatLog = chatBox.querySelector('.log');
+const chatInput = chatBox.querySelector('input');
+
+function sendChat() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  send({ type: 'chat', text });
+  chatInput.value = '';
+}
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    sendChat();
+  }
+});
+chatBox.querySelector('button').addEventListener('pointerdown', (e) => {
+  e.preventDefault(); // клавиатура остаётся открытой
+  sendChat();
+});
+
+const mountChat = (parent) => parent.contains(chatBox) || parent.append(chatBox);
+
+function addChat(m) {
+  const row = document.createElement('div');
+  row.className = `msg${m.mine ? ' mine' : ''}`;
+  const who = document.createElement('b');
+  who.textContent = m.name;
+  const text = document.createElement('span');
+  text.textContent = m.text;
+  row.append(who, text);
+  chatLog.append(row);
+  while (chatLog.children.length > 60) chatLog.firstChild.remove();
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function loadChat(messages) {
+  chatLog.replaceChildren();
+  messages.forEach(addChat);
+}
+
+function onChat(m) {
+  addChat(m);
+  const inGame = state && !screenEl.classList.contains('show');
+  if (!inGame || chatOpen) return;
+  showBubble(m.seat, m.text);
+  if (!m.mine) setUnread(unread + 1);
+}
+
+function setUnread(n) {
+  unread = n;
+  $('unread').hidden = !n;
+  $('unread').textContent = n > 9 ? '9+' : n;
+}
+
+function setChat(open) {
+  chatOpen = open;
+  $('chatSheet').classList.toggle('open', open);
+  $('chatShade').classList.toggle('on', open);
+  if (open) {
+    setUnread(0);
+    $('reactPanel').hidden = true;
+    chatLog.scrollTop = chatLog.scrollHeight;
+  } else {
+    chatInput.blur();
+    setTimeout(() => state && draw(), 350); // клавиатура могла изменить размер окна
+  }
+}
+$('chatBtn').innerHTML += ICON_CHAT;
+$('chatBtn').onclick = () => setChat(!chatOpen);
+$('chatClose').onclick = $('chatShade').onclick = () => setChat(false);
+
+// Шторка должна подниматься над экранной клавиатурой.
+function fitSheet() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  $('chatSheet').style.bottom = `${Math.max(0, innerHeight - vv.height - vv.offsetTop)}px`;
+}
+window.visualViewport?.addEventListener('resize', fitSheet);
+window.visualViewport?.addEventListener('scroll', fitSheet);
+
+
+// ---------- реакции ----------
+const STK = window.STICKERS;
+const REACTION_IDS = Object.keys(STK);
+$('reactBtn').innerHTML = STK.cool;
+$('reactPanel').innerHTML = REACTION_IDS.map((id) => `<button data-id="${id}" aria-label="${window.STICKER_NAMES[id]}">${STK[id]}</button>`).join('');
+$('reactBtn').onclick = () => {
+  $('reactPanel').hidden = !$('reactPanel').hidden;
+  $('reactPanel').style.bottom = `${$('bar').offsetHeight + 10}px`;
+};
+$('reactPanel').onclick = (e) => {
+  const id = e.target.closest('button')?.dataset.id;
+  if (!id) return;
+  send({ type: 'react', id });
+  $('reactPanel').hidden = true;
+};
+$('board').addEventListener('pointerdown', (e) => {
+  if (!$('reactPanel').hidden && !e.target.closest('#reactPanel, #reactBtn')) $('reactPanel').hidden = true;
+});
+
+// Где над аватаркой показывать всплывающее: у соперников — под плиткой, у себя — над ней.
+function anchorFor(seat, width, height) {
+  if (!state || screenEl.classList.contains('show')) return null;
+  const S = sizes();
+  const sp = seatSpots(S)[seat];
+  if (!sp) return null;
+  const left = Math.min(Math.max(sp.cx - width / 2, 8), S.W - width - 8);
+  return { left, top: sp.me ? sp.top - height - 4 : sp.top + 70 };
+}
+
+function showReaction(seat, id) {
+  if (!STK[id]) return;
+  const a = anchorFor(seat, 64, 64);
+  if (!a) return;
+  const el = document.createElement('div');
+  el.className = 'react';
+  el.innerHTML = STK[id];
+  el.style.cssText = `left:${a.left}px;top:${a.top}px`;
+  el.addEventListener('animationend', () => el.remove());
+  $('avatars').append(el);
+}
+
+function showBubble(seat, text) {
+  const el = document.createElement('div');
+  el.className = 'say-bubble';
+  el.textContent = text;
+  el.style.visibility = 'hidden';
+  $('avatars').append(el);
+  const a = anchorFor(seat, el.offsetWidth, el.offsetHeight);
+  if (!a) return void el.remove();
+  el.style.cssText = `left:${a.left}px;top:${a.top}px`;
+  el.addEventListener('animationend', () => el.remove());
+}
+
+
 // ---------- меню, настройки, лобби ----------
 const screenEl = $('screen');
 const SCREEN_HEAD = '<h1>Durak Master<small>Дурак онлайн с друзьями</small></h1>';
 
-function showMessage(text, withMenu = false) {
+function setScreen(html) {
   screenEl.classList.add('show');
-  screenEl.innerHTML = `${SCREEN_HEAD}<div class="err">${esc(text)}</div>${withMenu ? '<button class="big" id="toMenu">В меню</button>' : ''}`;
+  screenEl.dataset.view = '';
+  screenEl.innerHTML = html;
+}
+
+function showMessage(text, withMenu = false) {
+  setScreen(`${SCREEN_HEAD}<div class="err">${esc(text)}</div>${withMenu ? '<button class="big" id="toMenu">В меню</button>' : ''}`);
   if (withMenu) $('toMenu').onclick = () => { roomId = null; showMenu(); };
 }
 
@@ -112,9 +272,17 @@ function profileHTML() {
   return `<div class="panel"><div class="me-row">${photoOf(p)}<div><b>${esc(p.name)}</b></div></div></div>`;
 }
 
+function create(opts, solo) {
+  roomId = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+  createOpts = opts;
+  createSolo = solo;
+  showMessage('Создаём лобби…');
+  connect();
+}
+
 function showMenu() {
-  screenEl.classList.add('show');
-  screenEl.innerHTML = `${SCREEN_HEAD}${profileHTML()}<button class="big" id="create">Создать игру</button><div class="err"></div>`;
+  setScreen(`${SCREEN_HEAD}${profileHTML()}<button class="big" id="quick">Играть с ботом</button><button class="big ghost" id="create">Создать игру</button><div class="err"></div>`);
+  $('quick').onclick = () => create({ seats: 2, deckSize: 36, transfer: false }, true);
   $('create').onclick = showSettings;
 }
 
@@ -125,13 +293,12 @@ function seg(key, items) {
 }
 
 function showSettings() {
-  screenEl.classList.add('show');
-  screenEl.innerHTML = `${SCREEN_HEAD}
+  setScreen(`${SCREEN_HEAD}
     <div class="panel"><h3>Игроков</h3>${seg('seats', [[2, '2'], [3, '3'], [4, '4']])}
       <h3>Колода</h3>${seg('deckSize', [[24, '24 карты'], [36, '36 карт'], [52, '52 карты']])}
       <h3>Вид игры</h3>${seg('transfer', [[false, 'Подкидной'], [true, 'Переводной']])}
       <h3>Честность</h3>${seg('fair', [[true, 'Честная'], [false, 'Шулерская · скоро', true]])}</div>
-    <button class="big" id="go">Создать лобби</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`;
+    <button class="big" id="go">Создать лобби</button><button class="big ghost" id="bots">Играть с ботами</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   screenEl.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = () => {
       const key = b.parentElement.dataset.key;
@@ -141,25 +308,26 @@ function showSettings() {
     };
   });
   $('back').onclick = showMenu;
-  $('go').onclick = () => {
-    roomId = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
-    createOpts = { ...form };
-    showMessage('Создаём лобби…');
-    connect();
-  };
+  $('go').onclick = () => create({ ...form }, false);
+  $('bots').onclick = () => create({ ...form }, true);
 }
 
 function showLobby() {
   const { opts, players, you } = lobby;
+  const host = you === 0;
   const slots = Array.from({ length: opts.seats }, (_, i) => {
     const p = players[i];
-    return p
-      ? `<div class="slot">${photoOf(p)}<b>${esc(p.name)}</b>${i === 0 ? ' <span style="opacity:.6">· создатель</span>' : ''}${i === you ? ' <span style="opacity:.6">· вы</span>' : ''}</div>`
-      : '<div class="slot empty">Ждём игрока…</div>';
+    if (!p) return `<div class="slot empty"><span>Ждём игрока…</span>${host ? '<button class="mini add" data-add>+ Бот</button>' : ''}</div>`;
+    const tags = `${i === 0 ? ' <span style="opacity:.6">· создатель</span>' : ''}${i === you ? ' <span style="opacity:.6">· вы</span>' : ''}${p.bot ? ' <span style="opacity:.6">· бот</span>' : ''}`;
+    return `<div class="slot">${photoOf(p)}<b>${esc(p.name)}${tags}</b>${host && p.bot ? `<button class="mini" data-kick="${i}" aria-label="Убрать бота">Убрать</button>` : ''}</div>`;
   }).join('');
-  const host = you === 0;
-  screenEl.classList.add('show');
-  screenEl.innerHTML = `${SCREEN_HEAD}
+  // Экран собираем один раз, дальше меняем только верхнюю часть: иначе чат терял бы введённый текст и фокус.
+  if (screenEl.dataset.view !== 'lobby') {
+    setScreen(`${SCREEN_HEAD}<div id="lobbyBody"></div><div class="panel chatpanel"><h3>Чат</h3></div>`);
+    screenEl.dataset.view = 'lobby';
+    mountChat(screenEl.querySelector('.chatpanel'));
+  }
+  $('lobbyBody').innerHTML = `
     <div class="panel"><div class="chips"><span>${modeLabel(opts)}</span><span>${opts.deckSize} карт</span><span>до ${opts.seats} игроков</span><span>Честная</span></div></div>
     <div class="panel"><h3>Игроки ${players.length}/${opts.seats}</h3><div class="slots">${slots}</div></div>
     <button class="big ghost" id="invite">Пригласить друзей</button>
@@ -170,7 +338,10 @@ function showLobby() {
     tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
   };
   if (host) $('start').onclick = () => send({ type: 'start' });
+  screenEl.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => send({ type: 'addBot' }); });
+  screenEl.querySelectorAll('[data-kick]').forEach((b) => { b.onclick = () => send({ type: 'kickBot', seat: Number(b.dataset.kick) }); });
 }
+
 function faceHTML(c) {
   const s = SYMBOLS[c[1]];
   const corner = `${rankText(c)}<small>${s}</small>`;
@@ -182,17 +353,23 @@ function faceHTML(c) {
 }
 
 
+// ---------- раскладка стола ----------
 const pose = (p) => `translate3d(${p.x}px,${p.y}px,${p.z || 0}px) rotateX(${p.tilt || 0}deg) rotate(${p.r || 0}deg) scale(${p.s || 1})`;
+const hash = (i) => (Math.imul(i + 1, 2654435761) >>> 0) % 1000 / 1000; // стабильный «случайный» разброс для стопки сброса
 
+// Сверху соперники, слева колода с козырем, справа сброс, внизу рука и деревянная панель.
 function sizes() {
   const W = innerWidth;
   const H = innerHeight;
-  const w = Math.round(Math.min(W * 0.18, H * 0.11, 90));
+  const w = Math.round(Math.min(W * 0.2, H * 0.12, 96));
   const h = Math.round(w * 1.45);
   document.documentElement.style.setProperty('--w', `${w}px`);
   document.documentElement.style.setProperty('--h', `${h}px`);
-  const handY = H - h - 24;
-  return { W, H, w, h, handY, deck: { x: -w * 0.35, y: H * 0.46 - h / 2 }, discard: { x: W + w, y: H * 0.4, r: 80 } };
+  const barH = $('bar').offsetHeight;
+  const top = parseFloat(getComputedStyle($('safe')).paddingTop) || 0;
+  const handY = H - barH - Math.round(h * 0.78); // нижняя часть карт уходит под панель
+  const cy = (top + 120 + handY - 42) / 2; // середина стола между соперниками и рукой
+  return { W, H, w, h, barH, top, handY, cy, deck: { x: -w * 0.5, y: cy - h / 2 }, pile: { x: W - w * 0.52, y: cy - h / 2 } };
 }
 
 // Веер: n карт по центру, края чуть ниже и повёрнуты.
@@ -203,20 +380,16 @@ function fan(i, n, S, y, dir) {
   return { x: S.W / 2 - S.w / 2 + k * step, y: y + dir * k * k * Math.min(2.2, 40 / (n * n || 1)), r: dir * k * spread, z: i };
 }
 
-// Где сидят соперники: центр аватарки, верх аватарки, центр и высота веера рубашек.
+// Где сидят игроки: центр плитки, верх плитки, центр и верх веера рубашек, масштаб и ширина веера.
 function seatSpots(S) {
   const n = state.n;
   const spots = {};
   for (let rel = 1; rel < n; rel++) {
     const seat = (state.you + rel) % n;
-    if (n === 2) spots[seat] = { cx: 46, top: 10, fx: S.W / 2, fy: 100, s: 0.82 };
-    else {
-      const pos = n === 3 ? [[0.2, 10], [0.8, 10]][rel - 1] : [[0.14, S.H * 0.19], [0.5, 66], [0.86, S.H * 0.19]][rel - 1];
-      const cx = n === 3 || rel === 2 ? S.W * pos[0] : S.W * pos[0];
-      spots[seat] = { cx, top: pos[1], fx: cx, fy: pos[1] + 82, s: 0.6 };
-    }
+    const cx = (S.W * rel) / n;
+    spots[seat] = { cx, top: S.top + 18, fx: cx, fy: S.top + 42, fw: (S.W / n) * 0.9, s: 0.58 };
   }
-  spots[state.you] = { cx: 46, top: S.handY - 86, fx: S.W / 2, fy: S.H + 40, s: 1 };
+  spots[state.you] = { cx: S.W / 2, top: S.H - S.barH - 18, fx: S.W / 2, fy: S.H + 40, fw: 0, s: 1, me: true };
   return spots;
 }
 
@@ -224,38 +397,46 @@ function layout(S, spots) {
   const list = [];
   const g = state;
   if (g.deckCount) {
-    // козырь лежит поперёк под колодой, колода — стопкой
-    if (g.trumpCard) list.push({ key: g.trumpCard, face: g.trumpCard, x: S.deck.x + S.w * 0.55, y: S.deck.y, r: 90, z: -2, zone: 'deck' });
+    // козырь лежит поперёк под колодой, колода — стопкой у левого края
+    if (g.trumpCard) list.push({ key: g.trumpCard, face: g.trumpCard, x: S.deck.x + S.w * 0.74, y: S.deck.y + S.h * 0.2, r: 90, z: -2, zone: 'deck' });
     for (let i = 0; i < Math.min(Math.ceil((g.deckCount - 1) / 3), 8); i++) {
       list.push({ key: `d${i}`, x: S.deck.x + i * 1.2, y: S.deck.y - i * 1.6, z: i, zone: 'deck' });
     }
   }
+  // сброс: небрежная стопка рубашек у правого края
+  for (let i = 0; i < Math.min(Math.ceil(g.discarded / 4), 7); i++) {
+    list.push({ key: `x${i}`, x: S.pile.x + (hash(i) - 0.5) * 16, y: S.pile.y + (hash(i + 9) - 0.5) * 24, r: (hash(i + 3) - 0.5) * 70 + 8, z: i, zone: 'pile',
+      from: { x: S.W / 2 - S.w / 2, y: S.cy - S.h / 2, r: 0 } });
+  }
   g.counts.forEach((cnt, seat) => {
     if (seat === g.you) return;
     const sp = spots[seat];
+    const cw = S.w * sp.s;
+    const step = cnt > 1 ? Math.min(cw * 0.5, (sp.fw - cw) / (cnt - 1)) : 0;
     for (let i = 0; i < cnt; i++) {
       const k = i - (cnt - 1) / 2;
-      const step = Math.min(S.w * sp.s * 0.5, (S.W * 0.34) / Math.max(cnt, 1));
-      const half = ((cnt - 1) * step) / 2 + (S.w * sp.s) / 2;
-      const cx = sp.s === 1 ? sp.fx : Math.min(Math.max(sp.fx, half + 8), S.W - half - 8);
-      list.push({ key: `o${seat}_${i}`, x: cx - S.w / 2 + k * step, y: sp.fy + k * k * 0.8, r: -k * 2.5, z: i, s: sp.s, zone: 'opponent' });
+      // веер висит под плиткой: края повёрнуты наружу и чуть выше центра
+      list.push({ key: `o${seat}_${i}`, x: sp.fx - S.w / 2 + k * step, y: sp.fy - (S.h * (1 - sp.s)) / 2 - k * k * 0.6, r: -k * Math.min(5, 30 / cnt), z: i, s: sp.s, zone: 'opponent' });
     }
   });
-  const cols = Math.min(3, g.table.length);
+  // стол: пары по три в ряд между колодой и сбросом; отбивающая карта лежит поверх атакующей со смещением вправо-вниз
+  const ts = 0.9; // карты на столе чуть меньше, чтобы три пары не наезжали на колоду и сброс
+  const u = S.w * ts;
+  const cell = u * 1.4;
+  const gap = S.w * 0.12;
   const rows = Math.ceil(g.table.length / 3);
-  const areaX = S.W / 2 + S.w * 0.3; // правее колоды
   g.table.forEach((p, i) => {
     const row = Math.floor(i / 3);
-    const inRow = row === rows - 1 ? g.table.length - row * 3 : cols;
-    const x = areaX - S.w / 2 + ((i % 3) - (inRow - 1) / 2) * S.w * 1.2;
-    const y = S.H * 0.47 - S.h / 2 + (row - (rows - 1) / 2) * S.h * 1.3;
+    const inRow = Math.min(3, g.table.length - row * 3);
+    const x = S.W / 2 - (inRow * cell + (inRow - 1) * gap) / 2 + (i % 3) * (cell + gap) + u / 2 - S.w / 2;
+    const y = S.cy - S.h / 2 + (row - (rows - 1) / 2) * S.h * ts * 1.16;
     const lean = ((p.a.charCodeAt(0) * 7 + p.a.charCodeAt(1)) % 9) - 4;
-    list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, tilt: 14, zone: 'table' });
-    if (p.d) list.push({ key: p.d, face: p.d, x: x + S.w * 0.16, y: y + S.h * 0.22, r: lean + 11, z: 8, tilt: 14, zone: 'table' });
+    list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, s: ts, tilt: 10, zone: 'table' });
+    if (p.d) list.push({ key: p.d, face: p.d, x: x + u * 0.4, y: y + S.h * ts * 0.14, r: lean + 9, z: 8, s: ts, tilt: 10, zone: 'table' });
   });
   handOrder.forEach((c, i) => {
     const p = { key: c, face: c, ...fan(i, g.hand.length, S, S.handY, 1), zone: 'hand' };
-    if (c === selected) p.y -= 22;
+    if (c === selected) p.y -= 28;
     list.push(p);
   });
   return list;
@@ -273,9 +454,9 @@ function spawn(item, S, spots) {
   const red = item.face && (item.face[1] === 'H' || item.face[1] === 'D');
   el.className = `card${item.face ? '' : ' back'}${red ? ' red' : ''}`;
   el.innerHTML = item.face ? faceHTML(item.face) : '<div class="face"></div>';
-  let from = { ...S.deck, r: -20 };
+  let from = item.from || { ...S.deck, r: -20 };
   if (item.zone === 'table') {
-    const sp = throwerSpot(spots) || Object.values(spots).find((s) => s.top < S.H / 2) || { fx: S.W / 2, fy: 100 };
+    const sp = throwerSpot(spots) || Object.values(spots).find((s) => !s.me) || { fx: S.W / 2, fy: 100 };
     from = { x: sp.fx - S.w / 2, y: sp.fy, r: 180, z: 120 };
   }
   el.style.transform = pose(from);
@@ -300,7 +481,7 @@ function draw() {
     el.dataset.zone = 'gone';
     el.style.zIndex = 40;
     const sp = taker !== null ? spots[taker] : null;
-    el.style.transform = pose(sp ? { x: sp.fx - S.w / 2, y: sp.fy, r: 180, s: 0.8 } : S.discard);
+    el.style.transform = pose(sp ? { x: sp.fx - S.w / 2, y: sp.fy, r: 180, s: 0.8 } : { x: S.pile.x, y: S.pile.y, r: 70, s: 0.92 });
     setTimeout(() => el.remove(), 500);
   }
 
@@ -310,16 +491,18 @@ function draw() {
     el.dataset.zone = item.zone;
     el.dataset.card = item.face || '';
     el.classList.toggle('selected', item.key === selected);
-    el.style.zIndex = { deck: 1, opponent: 10, table: 20, hand: 30 }[item.zone] + (item.z + 2);
+    el.style.zIndex = { deck: 1, pile: 1, opponent: 10, table: 20, hand: 30 }[item.zone] + (item.z + 2);
     el.style.transform = pose(item);
   }
 
-  $('deckCount').textContent = state.deckCount ? `${state.deckCount} · ${SYMBOLS[state.trump]}` : `козырь ${SYMBOLS[state.trump]}`;
-  $('deckCount').style.cssText = `left:18px;top:${S.deck.y + S.h + 14}px`;
-  $('actions').style.top = `${S.handY - 62}px`;
+  const suit = SYMBOLS[state.trump];
+  const red = state.trump === 'H' || state.trump === 'D' ? ' class="red"' : '';
+  $('deckCount').innerHTML = state.deckCount ? `${state.deckCount} · <span${red}>${suit}</span>` : `козырь <span${red}>${suit}</span>`;
+  $('deckCount').style.top = `${S.deck.y + S.h + 12}px`;
+  $('status').style.top = `${S.handY - 40}px`;
   for (const [seat, sp] of Object.entries(spots)) {
     const el = $(`av${seat}`);
-    if (el) { el.style.left = `${sp.cx - 32}px`; el.style.top = typeof sp.top === 'number' && Number(seat) !== state.you ? `calc(${sp.top}px + env(safe-area-inset-top))` : `${sp.top}px`; }
+    if (el) { el.style.left = `${sp.cx - 32}px`; el.style.top = `${sp.top}px`; }
   }
 }
 
@@ -412,18 +595,16 @@ function grab(e, el) {
   el.onpointerup = el.onpointercancel = finish;
 }
 
-// Аватарка с зелёным кольцом: у того, чей ход, кольцо плавно убывает за время хода.
-function avatar(el, name, photo, active, ms, total, count) {
-  const R = 28;
-  const C = 2 * Math.PI * R;
-  const pic = photo ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((name || '?')[0])}</div>`;
-  const ring = active ? `<circle class="ring" cx="32" cy="32" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - ms / total)}"/>` : '';
-  el.innerHTML = `<div class="pic">${pic}${count == null ? '' : `<b class="cnt">${count}</b>`}<svg viewBox="0 0 64 64"><circle class="track" cx="32" cy="32" r="${R}"/>${ring}</svg></div><div class="nm">${esc(name || '')}</div>`;
+// Плитка-аватарка: у того, чей ход, зелёное кольцо по контуру плавно убывает за время хода и краснеет к концу.
+const ICON_SHIELD = '<svg class="role" viewBox="0 0 22 22"><path d="M11 1.5 19 4.5v6.4c0 4.7-3.4 8-8 9.6-4.6-1.6-8-4.9-8-9.6V4.5Z" fill="#4aa3ff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><path d="M11 5.5v11M6.5 10h9" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".8"/></svg>';
+function avatar(el, p, active, ms, total, count, defending) {
+  const ring = active ? `<rect class="ring" x="2" y="2" width="60" height="60" rx="16" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - ms / total)}" style="animation:ringcolor ${total}ms linear -${total - ms}ms forwards"/>` : '';
+  el.innerHTML = `<div class="pic">${photoOf(p)}${count == null ? '' : `<b class="cnt">${count}</b>`}${defending ? ICON_SHIELD : ''}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div></div>`;
   const c = el.querySelector('.ring');
   if (c) {
     c.getBoundingClientRect();
     c.style.transition = `stroke-dashoffset ${ms}ms linear`;
-    c.style.strokeDashoffset = C;
+    c.style.strokeDashoffset = 100;
   }
 }
 
@@ -454,15 +635,13 @@ function renderAvatars() {
       box.append(el);
     }
     const ms = Math.max(0, deadlineAt - Date.now());
-    avatar(el, p.name, p.photo, state.actor === seat, ms, state.turnMs, seat === state.you ? null : state.counts[seat]);
+    avatar(el, p, state.actor === seat, ms, state.turnMs, seat === state.you ? null : state.counts[seat], !state.over && seat === state.defender);
   });
 }
 
 function render() {
   const s = state;
   $('status').textContent = statusText();
-  $('info').textContent = s.n > 2 && !s.over ? `Отбивается: ${s.players[s.defender].name}` : '';
-  $('actions').className = '';
   renderAvatars();
 
   const actions = [];
@@ -478,7 +657,7 @@ function render() {
   draw();
 }
 
-addEventListener('resize', () => state && draw());
+addEventListener('resize', () => state && !chatOpen && draw());
 if (roomId) {
   showMessage('Подключение…');
   connect();

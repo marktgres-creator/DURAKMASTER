@@ -4,7 +4,7 @@ import { verifyInitData } from './auth.js';
 
 export const TURN_MS = 30000;
 export const REACTIONS = ['lol', 'cool', 'angry', 'cry', 'hmm', 'wow', 'crown', 'tomato'];
-const BOT_NAMES = ['Бот Миша', 'Бот Лена', 'Бот Гена'];
+const BOT_NAMES = ['Миша', 'Лена', 'Гена'];
 const CHAT_KEEP = 40;
 const CHAT_MAX = 200;
 const COOLDOWN = { chat: 700, react: 1200 };
