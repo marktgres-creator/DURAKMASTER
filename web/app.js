@@ -20,7 +20,9 @@ const PIPS = {
 };
 
 const me = tg.initDataUnsafe?.user || {};
-let roomId = tg.initDataUnsafe?.start_param || null;
+// стол можно открыть по ссылке мини-приложения (start_param) или по кнопке из бота (?room=)
+const urlRoom = new URLSearchParams(location.search).get('room') || '';
+let roomId = tg.initDataUnsafe?.start_param || (/^[A-Za-z0-9_-]{6,32}$/.test(urlRoom) ? urlRoom : null);
 let createOpts = null; // правила, с которыми создаём новое лобби
 let lobby = null;
 const form = { seats: 2, deckSize: 36, transfer: false, public: true };
