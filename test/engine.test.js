@@ -82,3 +82,21 @@ test('случайные партии всех форматов доходят �
     }
   }
 });
+
+test('сброс считается только для отбитых раундов, а не для взятых', () => {
+  const mk = () => {
+    const g = newGame(2, { deckSize: 36 }, shuffledDeck(36));
+    g.hands = [['6S', '9C', 'KD'], ['7S', 'AC', '8D']];
+    g.trump = 'H';
+    g.attacker = 0;
+    g.defender = 1;
+    return g;
+  };
+  let g = apply(apply(mk(), 0, { type: 'attack', card: '6S' }), 1, { type: 'defend', card: '7S', target: '6S' });
+  g = apply(g, 0, { type: 'done' });
+  assert.equal(g.discarded, 2);
+  assert.equal(viewFor(g, 0).discarded, 2);
+  g = apply(apply(mk(), 0, { type: 'attack', card: '9C' }), 1, { type: 'take' });
+  g = apply(g, 0, { type: 'done' });
+  assert.equal(g.discarded, 0);
+});

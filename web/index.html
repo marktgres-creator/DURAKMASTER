@@ -4,22 +4,35 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Durak Master</title>
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <main id="board">
-    <header>
-      <div id="status"></div>
-      <div id="info"></div>
-    </header>
+    <div id="safe"></div>
+    <button class="exit" id="exitBtn" aria-label="Выйти"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></svg></button>
     <div id="deckCount"></div>
-    <div id="avatars"></div>
     <div id="cards"></div>
-    <div id="actions"></div>
+    <div id="status"></div>
+    <div id="bar">
+      <div id="actions"></div>
+      <div class="spacer"></div>
+      <div id="tools">
+        <button class="tool" id="reactBtn" aria-label="Реакции"></button>
+        <button class="tool" id="chatBtn" aria-label="Чат"><b class="badge" id="unread" hidden></b></button>
+      </div>
+    </div>
+    <div id="avatars"></div>
+    <div id="reactPanel" hidden></div>
   </main>
+  <div id="chatShade"></div>
+  <section id="chatSheet" aria-label="Чат">
+    <header><b>Чат</b><button id="chatClose" aria-label="Закрыть">×</button></header>
+    <div class="mount"></div>
+  </section>
   <section id="screen"></section>
   <script src="config.js"></script>
-  <script src="app.js?v=4"></script>
+  <script src="stickers.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

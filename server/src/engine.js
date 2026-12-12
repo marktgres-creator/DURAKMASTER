@@ -27,6 +27,7 @@ export function cleanOpts(o = {}) {
     seats: [2, 3, 4].includes(o.seats) ? o.seats : 2,
     deckSize: [24, 36, 52].includes(o.deckSize) ? o.deckSize : 36,
     transfer: o.transfer === true,
+    public: o.public === true, // открытый стол виден в «Найти игру»
   };
 }
 
@@ -39,7 +40,7 @@ export function newGame(n = 2, opts = {}, deck) {
   const lowest = (h) => Math.min(...h.filter((c) => suit(c) === trump).map(rank), 99);
   let attacker = 0;
   hands.forEach((h, i) => { if (lowest(h) < lowest(hands[attacker])) attacker = i; });
-  const g = { opts: o, n, deck, hands, trump, trumpCard, table: [], attacker, defender: 0, taking: false, passed: [], over: false, loser: null, out: [] };
+  const g = { opts: o, n, deck, hands, trump, trumpCard, table: [], attacker, defender: 0, taking: false, passed: [], over: false, loser: null, out: [], discarded: 0 };
   g.defender = nextActive(g, attacker);
   return g;
 }
@@ -72,6 +73,7 @@ const attackers = (g) => [...Array(g.n).keys()].filter((p) => p !== g.defender &
 function endRound(g, taken) {
   const def = g.defender;
   if (taken) g.hands[def].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
+  else g.discarded = (g.discarded || 0) + g.table.reduce((n, p) => n + (p.d ? 2 : 1), 0);
   g.table = [];
   g.taking = false;
   g.passed = [];
@@ -191,6 +193,16 @@ export function timeout(state) {
   return g;
 }
 
+// Игрок вышел посреди партии: ему засчитывается поражение.
+export function forfeit(state, player) {
+  const g = structuredClone(state);
+  if (g.over) return g;
+  g.over = true;
+  g.loser = player;
+  g.left = true;
+  return g;
+}
+
 // То, что видит конкретный игрок: чужие карты и колода не отдаются.
 export function viewFor(g, player) {
   return {
@@ -200,6 +212,7 @@ export function viewFor(g, player) {
     hand: g.hands[player],
     counts: g.hands.map((h) => h.length),
     deckCount: g.deck.length,
+    discarded: g.discarded || 0,
     trump: g.trump,
     trumpCard: g.deck.includes(g.trumpCard) ? g.trumpCard : null,
     table: g.table,
@@ -211,6 +224,7 @@ export function viewFor(g, player) {
     loser: g.loser,
     out: g.out,
     timedOut: !!g.timedOut,
+    left: !!g.left,
     actor: actor(g),
   };
 }
