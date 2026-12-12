@@ -205,3 +205,32 @@ body { background: #1d4478; }
 #actions:has(.action:only-child) .action { min-height: 46px; font-size: 16px; }
 
 .big:disabled { opacity: 1 !important; color: #ffffff99; background: #ffffff1f; box-shadow: none; }
+
+/* ---------- лобби за столом, окно согласия, корона дурака ---------- */
+#hint { position: absolute; z-index: 7; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(270px, 80%); padding: 14px 20px; border-radius: 20px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; background: #0a1c36c4; box-shadow: 0 8px 22px #0006, inset 0 0 0 1px #ffffff22; pointer-events: none; }
+#hint[hidden] { display: none; }
+#hint b { font-size: 17px; }
+#hint span { font-size: 12px; opacity: .75; line-height: 1.3; }
+#hint .count { min-width: 56px; height: 56px; padding: 0 8px; border-radius: 28px; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 800; color: #3b2500;
+  background: linear-gradient(#ffe680, #f0b414); box-shadow: 0 3px 0 #9a6c05; }
+.action:disabled { opacity: .55; box-shadow: none; }
+
+.avatar.empty { pointer-events: auto; cursor: pointer; }
+.avatar .void { position: absolute; inset: 4px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 300; line-height: 1;
+  color: #ffffffaa; border: 2.5px dashed #ffffff77; background: #0a1c3640; text-shadow: none; }
+.avatar.gone img, .avatar.gone .ph { filter: grayscale(1); opacity: .5; }
+.avatar.gone .nm { opacity: .6; }
+
+.crown { position: absolute; left: 50%; top: -29px; z-index: 3; width: 58px; height: 46px; margin-left: -29px; transform: rotate(-6deg); filter: drop-shadow(0 4px 4px #0009); pointer-events: none; }
+.crown svg { width: 100%; height: 100%; display: block; }
+.crown.drop { animation: crownDrop 1.25s cubic-bezier(.3, .7, .4, 1) both; }
+@keyframes crownDrop {
+  0% { transform: translateY(-210px) rotate(-55deg) scale(1.4); opacity: 0; }
+  10% { opacity: 1; }
+  50% { transform: translateY(3px) rotate(11deg) scale(1); }
+  64% { transform: translateY(-16px) rotate(-13deg); }
+  78% { transform: translateY(0) rotate(8deg); }
+  89% { transform: translateY(-5px) rotate(-9deg); }
+  100% { transform: translateY(0) rotate(-6deg); }
+}
