@@ -1,13 +1,17 @@
-import { newGame, apply, viewFor, timeout, cleanOpts, forfeit } from './engine.js';
+import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards } from './engine.js';
 import { verifyInitData } from './auth.js';
 
 export const TURN_MS = 30000;
 export const READY_MS = 15000; // сколько у игроков на согласие сыграть ещё раз
 export const GRACE_MS = 20000; // сколько ждём вернувшегося игрока, прежде чем выкинуть его из-за стола
 export const REACTIONS = ['lol', 'cool', 'angry', 'cry', 'hmm', 'wow', 'crown', 'tomato'];
+// Возможности из нижней панели. Пока бесплатные, но ограниченные: сколько раз за партию. Позже станут платными.
+const PERKS = { undo: 1, peek: 1, hint: 1 };
+const SNAPS_KEEP = 40; // сколько последних своих бросков можно откатить
+export const PEEK_MS = 6000; // сколько секунд видно подсмотренные карты
 const CHAT_KEEP = 40;
 const CHAT_MAX = 200;
-const COOLDOWN = { chat: 700, react: 1200 };
+const COOLDOWN = { chat: 700, react: 120 }; // реакциями можно спамить, мы лишь отсекаем автокликеры
 
 // Одна комната = один Durable Object: лобби, затем игра.
 export class Room {
@@ -31,6 +35,8 @@ export class Room {
     room.ready ||= []; // кто согласился на новую партию
     room.dropAt ||= []; // отключившиеся: когда их выкинуть, если не вернутся
     room.round ||= 0;
+    room.perks ||= {}; // id игрока -> сколько осталось возможностей в этой партии
+    room.snaps ||= []; // состояния партии перед бросками карт, для отмены хода
     return room;
   }
 
@@ -95,6 +101,8 @@ export class Room {
     room.ready = [];
     room.readyUntil = null;
     room.game = newGame(room.players.length, room.opts);
+    room.perks = Object.fromEntries(room.players.map((p) => [p.id, { ...PERKS, hintOn: false }]));
+    room.snaps = [];
   }
 
   // Окно согласия закрылось: за столом остаются только согласившиеся. Двое и больше — новая партия, иначе ждём игроков.
@@ -184,6 +192,7 @@ export class Room {
 
       if (msg.type === 'chat') return await this.chat(room, user, msg.text);
       if (msg.type === 'react') return this.react(user, seat, msg.id);
+      if (msg.type === 'perk') return await this.perk(room, ws, user, seat, msg);
 
       if (msg.type === 'leave') {
         this.drop(room, user.id);
@@ -200,7 +209,9 @@ export class Room {
         if (!room.ready.includes(user.id)) room.ready.push(user.id);
       } else {
         if (!room.game) throw new Error('Игра ещё не началась');
-        room.game = apply(room.game, seat, msg);
+        const next = apply(room.game, seat, msg);
+        if (['attack', 'defend', 'transfer'].includes(msg.type)) room.snaps = [...room.snaps, { seat, game: room.game }].slice(-SNAPS_KEEP);
+        room.game = next;
       }
       await this.commit(room);
     } catch (e) {
@@ -235,6 +246,35 @@ export class Room {
     ws.serializeAttachment(user);
     const log = (await this.ctx.storage.get('chat')) || [];
     ws.send(JSON.stringify({ type: 'chatlog', messages: log.map((e) => this.chatView(room, e, user.id)) }));
+    this.broadcast(room);
+  }
+
+  // Возможности: отмена хода, подсмотреть карты соперника, подсветка ходов. Каждая ограничена числом использований за партию.
+  async perk(room, ws, user, seat, msg) {
+    const g = room.game;
+    if (!g || g.over) throw new Error('Сейчас нельзя');
+    if (!(msg.name in PERKS)) throw new Error('Неизвестная возможность');
+    const mine = (room.perks[user.id] ||= { ...PERKS, hintOn: false });
+    if (mine[msg.name] <= 0) throw new Error('Уже использовано');
+    if (msg.name === 'hint') {
+      mine.hint -= 1;
+      mine.hintOn = true; // дальше действует до конца партии
+    } else if (msg.name === 'peek') {
+      const target = Number.isInteger(msg.seat) ? msg.seat : g.n === 2 ? 1 - seat : -1;
+      if (target < 0 || target >= g.n || target === seat || !g.hands[target].length) throw new Error('Некого подглядывать');
+      mine.peek -= 1;
+      ws.send(JSON.stringify({ type: 'peek', seat: target, cards: [...g.hands[target]], ms: PEEK_MS })); // карты видит только тот, кто подглядывает
+    } else {
+      // откат к состоянию перед последним броском своей карты: всё, что случилось после, отменяется
+      const at = room.snaps.map((s) => s.seat).lastIndexOf(seat);
+      if (at < 0) throw new Error('Нечего отменять');
+      mine.undo -= 1;
+      room.game = room.snaps[at].game;
+      room.snaps = room.snaps.slice(0, at);
+      await this.commit(room);
+      return this.sendEach(() => ({ type: 'toast', text: `Отмена хода: ${user.name}` }));
+    }
+    await this.ctx.storage.put('room', room); // без save(): таймер хода не сбрасываем
     this.broadcast(room);
   }
 
@@ -293,6 +333,8 @@ export class Room {
         ? {
             type: 'state', ...viewFor(room.game, seat), players: people,
             timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS, round: room.round,
+            perks: room.perks[user.id] || { ...PERKS, hintOn: false },
+            ...(room.perks[user.id]?.hintOn ? { playable: playableCards(room.game, seat) } : {}),
             ready: over ? room.players.map((p) => room.ready.includes(p.id)) : [],
             readyLeft: over && room.readyUntil ? Math.max(0, room.readyUntil - Date.now()) : 0, readyMs: READY_MS,
           }
