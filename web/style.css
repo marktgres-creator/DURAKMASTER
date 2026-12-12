@@ -48,7 +48,7 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
 #screen.show { display: flex; }
 #screen h1 { font: 700 30px Georgia, serif; text-align: center; letter-spacing: .5px; text-shadow: 0 3px 10px #0008; }
 #screen h1 small { display: block; font: 500 13px system-ui, sans-serif; opacity: .7; letter-spacing: 0; margin-top: 4px; }
-.panel { padding: 14px; border-radius: 18px; background: #0b1f16b0; box-shadow: 0 8px 24px #0006, inset 0 0 0 1px #ffffff1f; }
+.panel { padding: 14px; border-radius: 18px; background: #0a1c36b0; box-shadow: 0 8px 24px #0006, inset 0 0 0 1px #ffffff1f; }
 .panel h3 { font-size: 12px; font-weight: 600; opacity: .65; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 8px; }
 .me-row { display: flex; align-items: center; gap: 12px; }
 .me-row img, .me-row .ph { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; background: #3b4a57; display: flex; align-items: center; justify-content: center; font-size: 22px; }
@@ -110,7 +110,7 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
 @keyframes ringcolor { 0%, 62% { stroke: #22e06b; } 82% { stroke: #f0b414; } 100% { stroke: #ff4d4d; } }
 
 /* реакции и реплики над аватарками */
-.react { position: absolute; z-index: 9; width: 64px; height: 64px; padding: 3px; border-radius: 50%; background: #0b1f16d9; box-shadow: 0 6px 16px #0008, inset 0 0 0 2px #d8b45a99;
+.react { position: absolute; z-index: 9; width: 64px; height: 64px; padding: 3px; border-radius: 50%; background: #0a1c36d9; box-shadow: 0 6px 16px #0008, inset 0 0 0 2px #d8b45a99;
   pointer-events: none; animation: pop 2.6s cubic-bezier(.2, .9, .3, 1) forwards; }
 .react .stk { width: 100%; height: 100%; display: block; }
 @keyframes pop { 0% { transform: scale(.2) translateY(14px); opacity: 0; } 12% { transform: scale(1.18); opacity: 1; } 22% { transform: scale(1); } 82% { opacity: 1; }
@@ -120,7 +120,7 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
   animation: sayfade 3.8s ease forwards; }
 @keyframes sayfade { 0% { opacity: 0; transform: translateY(6px) scale(.9); } 8% { opacity: 1; transform: none; } 86% { opacity: 1; } 100% { opacity: 0; } }
 
-#reactPanel { position: absolute; z-index: 9; right: 10px; width: min(264px, calc(100% - 20px)); padding: 8px; border-radius: 20px; background: #0b1f16fa;
+#reactPanel { position: absolute; z-index: 9; right: 10px; width: min(264px, calc(100% - 20px)); padding: 8px; border-radius: 20px; background: #0a1c36fa;
   box-shadow: 0 10px 30px #000a, inset 0 0 0 1px #ffffff25; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; transform-origin: 90% 100%; animation: panel .16s ease-out; }
 #reactPanel[hidden] { display: none; }
 @keyframes panel { from { opacity: 0; transform: scale(.85); } }
@@ -145,7 +145,7 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
 #chatShade { position: fixed; inset: 0; z-index: 14; background: #0006; opacity: 0; pointer-events: none; transition: opacity .2s; }
 #chatShade.on { opacity: 1; pointer-events: auto; }
 #chatSheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; height: min(60%, 500px); display: flex; flex-direction: column; gap: 4px; padding: 6px 14px calc(12px + env(safe-area-inset-bottom));
-  border-radius: 22px 22px 0 0; background: #0b1f16f5; box-shadow: 0 -10px 30px #000a, inset 0 1px 0 #ffffff25; transform: translateY(110%); transition: transform .26s cubic-bezier(.2, .85, .25, 1); }
+  border-radius: 22px 22px 0 0; background: #0a1c36f5; box-shadow: 0 -10px 30px #000a, inset 0 1px 0 #ffffff25; transform: translateY(110%); transition: transform .26s cubic-bezier(.2, .85, .25, 1); }
 #chatSheet.open { transform: none; }
 #chatSheet header { display: flex; align-items: center; justify-content: space-between; padding: 6px 2px 4px; font-size: 16px; }
 #chatSheet header button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: #ffffff1c; color: #fff; font-size: 22px; line-height: 1; }
@@ -162,3 +162,46 @@ body { font-family: system-ui, sans-serif; color: #fff; background: #2a1509; use
 #screen > :last-child { margin-bottom: auto; }
 #screen { justify-content: flex-start; }
 #lobbyBody { display: flex; flex-direction: column; gap: 14px; }
+
+/* ---------- оформление по мотивам популярных мобильных «Дураков»: синее сукно, светлая панель, зелёная клетчатая рубашка ---------- */
+body { background: #1d4478; }
+#board { background: radial-gradient(ellipse at 50% 36%, #4b83b8, #33609a 58%, #254b7e); }
+#board::before { display: none; }
+#board::after { inset: 0; border-radius: 0; opacity: .5; mix-blend-mode: soft-light; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+.back .face { border: 4px solid #fbfbf6;
+  background: repeating-linear-gradient(0deg, #ffffff55 0 2px, #0000 2px 9px), repeating-linear-gradient(90deg, #ffffff55 0 2px, #0000 2px 9px), linear-gradient(135deg, #58b27a, #2f8553); }
+
+#bar { background: linear-gradient(#f7f9fd, #dde5f0); border-top: 1px solid #fff; box-shadow: 0 -6px 18px #0a1c3699; }
+.action, #actions .action { color: #d4182c; font-weight: 800; background: linear-gradient(#fff, #eef2f8); box-shadow: 0 3px 0 #b3c0d4, 0 6px 12px #0a1c3655; }
+.action:active { box-shadow: 0 1px 0 #b3c0d4, 0 3px 6px #0a1c3655; }
+.tool { color: #1d2440; background: radial-gradient(circle at 35% 30%, #fff, #e6ecf5); box-shadow: inset 0 0 0 2px #cdd7e6, 0 3px 6px #0a1c3666; }
+.badge { box-shadow: 0 0 0 2px #fff; }
+.exit { position: absolute; z-index: 8; left: 12px; top: calc(14px + env(safe-area-inset-top)); width: 38px; height: 38px; padding: 0; border: 0; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+  color: #fff; background: #0a1c3688; box-shadow: inset 0 0 0 1.5px #ffffff30; }
+.exit svg { width: 22px; height: 22px; }
+
+/* плитки игроков: у соперников красная рамка, у вас зелёная, как в привычных «Дураках» */
+.avatar.opp .track { stroke: #e0364a; }
+.avatar.me .track { stroke: #4cc93a; }
+.avatar rect { stroke-width: 4.5; }
+
+/* меню и экраны */
+#screen { background: radial-gradient(ellipse at 50% 12%, #4382ba, #1f4a80 58%, #0f2748); }
+.hero { text-align: center; }
+.logo { width: 170px; height: 104px; margin: 0 auto -4px; display: block; filter: drop-shadow(0 8px 14px #0008); }
+.hero h1 { font-size: 34px; }
+.me-row > div { display: flex; flex-direction: column; gap: 2px; }
+.me-row span { font-size: 12px; opacity: .6; }
+.me-row img, .me-row .ph { border-radius: 14px; }
+.slot .sub { display: block; margin-top: 1px; font-size: 12px; font-weight: 500; opacity: .65; }
+.slot .fill { flex: none; font-size: 14px; font-weight: 700; opacity: .8; }
+.slot.empty { justify-content: center; text-align: center; font-size: 14px; }
+
+/* панель фиксированной высоты: кнопки не двигают руку, даже когда их две (перевод + «Беру») */
+#bar { height: calc(96px + env(safe-area-inset-bottom)); min-height: 0; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+#actions .action { padding: 8px 16px; font-size: 15px; line-height: 21px; }
+#actions:has(.action:only-child) .action { min-height: 46px; font-size: 16px; }
+
+.big:disabled { opacity: 1 !important; color: #ffffff99; background: #ffffff1f; box-shadow: none; }

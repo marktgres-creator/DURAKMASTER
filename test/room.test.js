@@ -2,8 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { Room, REACTIONS } from '../server/src/room.js';
-import { botMove } from '../server/src/bot.js';
-import { actor } from '../server/src/engine.js';
+import { Matchmaker } from '../server/src/match.js';
 
 const TOKEN = '123:test';
 function sign(id) {
@@ -25,7 +24,10 @@ function harness() {
       setAlarm: async (t) => alarms.push(t),
     },
   };
-  const room = new Room(ctx, { BOT_TOKEN: TOKEN });
+  const calls = [];
+  const env = { BOT_TOKEN: TOKEN, MATCH: { idFromName: () => 'main', get: () => ({ fetch: async (url, init) => calls.push([new URL(url).pathname, JSON.parse(init.body)]) }) } };
+  const room = new Room(ctx, env);
+  room.roomId = 'room12345';
   const join = async (id, opts, extra = {}) => {
     const ws = { out: [], send(m) { this.out.push(JSON.parse(m)); }, serializeAttachment(u) { this.user = u; }, deserializeAttachment() { return this.user; } };
     sockets.push(ws);
@@ -34,7 +36,7 @@ function harness() {
   };
   const say = (ws, msg) => room.webSocketMessage(ws, JSON.stringify(msg));
   const last = (ws, type) => ws.out.findLast((m) => m.type === type);
-  return { room, store, alarms, join, say, last };
+  return { room, store, alarms, sockets, calls, join, say, last };
 }
 
 test('чат: сообщения доходят всем, новичок получает историю, таймер хода не трогается', async () => {
@@ -75,50 +77,73 @@ test('чат и реакции: частые сообщения пропуска
   assert.equal(last(a, 'error').message, 'Неизвестная реакция');
 });
 
-test('лобби: создатель добавляет и убирает ботов, игра по кнопке', async () => {
-  const { join, say, last } = harness();
-  const host = await join(1, { seats: 3 });
-  const guest = await join(2);
-  await say(guest, { type: 'addBot' });
-  assert.match(last(guest, 'error').message, /создатель/);
-  await say(host, { type: 'addBot' });
-  const lobby = last(host, 'lobby');
-  assert.equal(lobby.players.length, 3);
-  assert.equal(lobby.players[2].bot, true);
-  assert.equal(lobby.players[2].photo, '');
-  await say(host, { type: 'addBot' });
-  assert.equal(last(host, 'error').message, 'Лобби заполнено');
-  assert.equal(last(host, 'lobby').players.length, 3, 'бот не должен запускать игру сам');
-  await say(host, { type: 'kickBot', seat: 1 });
-  assert.equal(last(host, 'error').message, 'Это не бот');
-  await say(host, { type: 'kickBot', seat: 2 });
-  assert.equal(last(host, 'lobby').players.length, 2);
-  await say(host, { type: 'addBot' });
-  await say(host, { type: 'start' });
-  assert.equal(last(host, 'state').players.filter((p) => p.bot).length, 1);
+test('открытый стол появляется в списке, пока есть места, и пропадает, когда заполнен', async () => {
+  const { calls, join } = harness();
+  await join(1, { seats: 2, public: true });
+  assert.deepEqual(calls.at(-1), ['/set', { id: 'room12345', host: 'u1', opts: { seats: 2, deckSize: 36, transfer: false }, players: 1 }]);
+  await join(2);
+  assert.equal(calls.at(-1)[0], '/del');
+  const closed = harness();
+  await closed.join(1, { seats: 2 });
+  assert.equal(closed.calls.length, 0, 'закрытый стол не должен попадать в список');
 });
 
-test('игра с ботами: человек и боты доигрывают партию через сервер до конца', async () => {
-  for (const [seats, transfer] of [[2, false], [3, true], [4, false]]) {
-    const { room, store, join, say, last } = harness();
-    const me = await join(1, { seats, deckSize: 36, transfer }, { solo: true });
-    assert.equal(last(me, 'state').players.filter((p) => p.bot).length, seats - 1);
-    for (let step = 0; !store.get('room').game.over; step++) {
-      assert.ok(step < 3000, 'партия не заканчивается');
-      const r = store.get('room');
-      const seat = actor(r.game);
-      if (r.players[seat].bot) {
-        assert.ok(r.botAt, 'боту не назначен ход');
-        r.botAt = Date.now() - 1;
-        store.set('room', r);
-        await room.alarm();
-      } else {
-        await say(me, botMove(r.game, seat)); // человека играем той же логикой
-      }
-    }
-    assert.ok(!me.out.some((m) => m.type === 'error'), JSON.stringify(me.out.find((m) => m.type === 'error')));
-    assert.ok(me.out.some((m) => m.type === 'reaction'), 'боты должны отреагировать на конец партии');
-    await say(me, { type: 'rematch' });
-    assert.equal(last(me, 'state').over, false);
-  }
+test('выход из лобби освобождает место, из партии — засчитывает поражение', async () => {
+  const { join, say, last, store, calls } = harness();
+  const a = await join(1, { seats: 3, public: true });
+  const b = await join(2);
+  await say(b, { type: 'leave' });
+  assert.equal(last(a, 'lobby').players.length, 1);
+  assert.equal(calls.at(-1)[1].players, 1);
+  await say(b, { type: 'chat', text: 'я ушёл' });
+  assert.equal(last(b, 'error').message, 'Нет авторизации', 'вышедший не должен писать в комнату');
+
+  const c = await join(3);
+  const d = await join(4); // стол из трёх: a, c, d — партия началась
+  assert.equal(last(d, 'state').n, 3);
+  await say(c, { type: 'leave' });
+  const g = last(a, 'state');
+  assert.ok(g.over && g.left);
+  assert.equal(g.loser, 1);
+  assert.equal(store.get('room').players[1].left, true);
+  await say(a, { type: 'rematch' });
+  assert.equal(last(a, 'state').n, 2, 'вышедший в новую партию не попадает');
+});
+
+test('реванш, когда соперник вышел, возвращает в лобби', async () => {
+  const { join, say, last, calls } = harness();
+  const a = await join(1, { seats: 2, public: true });
+  const b = await join(2);
+  await say(b, { type: 'leave' });
+  await say(a, { type: 'rematch' });
+  assert.equal(last(a, 'lobby').players.length, 1);
+  assert.equal(calls.at(-1)[0], '/set', 'стол снова открыт для поиска');
+});
+
+test('лобби чистится от тех, кто закрыл приложение', async () => {
+  const { room, join, last, sockets, store } = harness();
+  const a = await join(1, { seats: 3 });
+  const b = await join(2);
+  sockets.splice(sockets.indexOf(b), 1); // b закрыл приложение и не вернулся
+  await room.webSocketClose();
+  await room.alarm();
+  assert.equal(last(a, 'lobby').players.length, 1);
+  assert.equal(store.get('room').players.length, 1);
+});
+
+test('список столов: добавление, удаление и срок жизни', async () => {
+  const store = new Map();
+  const mm = new Matchmaker({ storage: { get: async (k) => structuredClone(store.get(k)), put: async (k, v) => store.set(k, structuredClone(v)) } });
+  const call = async (path, body) => (await mm.fetch(new Request(`https://match${path}`, body ? { method: 'POST', body: JSON.stringify(body) } : {}))).json();
+  const opts = { seats: 2, deckSize: 36, transfer: false };
+  await call('/set', { id: 'a', host: 'Анна', opts, players: 1 });
+  await call('/set', { id: 'b', host: 'Боря', opts, players: 1 });
+  assert.deepEqual((await call('/list')).map((t) => t.id), ['a', 'b']);
+  await call('/del', { id: 'a' });
+  assert.deepEqual((await call('/list')).map((t) => t.id), ['b']);
+  const old = store.get('tables');
+  old.b.t -= 21 * 60 * 1000;
+  store.set('tables', old);
+  assert.deepEqual(await call('/list'), []);
+  assert.equal((await mm.fetch(new Request('https://match/nope'))).status, 404);
 });

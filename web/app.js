@@ -22,9 +22,8 @@ const PIPS = {
 const me = tg.initDataUnsafe?.user || {};
 let roomId = tg.initDataUnsafe?.start_param || null;
 let createOpts = null; // правила, с которыми создаём новое лобби
-let createSolo = false; // true — свободные места займут боты и партия начнётся сразу
 let lobby = null;
-const form = { seats: 2, deckSize: 36, transfer: false };
+const form = { seats: 2, deckSize: 36, transfer: false, public: true };
 const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
 let socket;
 let state;
@@ -37,11 +36,7 @@ let chatOpen = false;
 let unread = 0;
 
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const BOT_FACE = '<svg viewBox="0 0 32 32"><path d="M16 9V5" stroke="#1d2440" stroke-width="2"/><circle cx="16" cy="4" r="2.2" fill="#ffd23f" stroke="#1d2440" stroke-width="1.5"/><rect x="5" y="9" width="22" height="17" rx="6" fill="#8fb3ff" stroke="#1d2440" stroke-width="2"/><circle cx="11.5" cy="16.5" r="2.6" fill="#fff"/><circle cx="20.5" cy="16.5" r="2.6" fill="#fff"/><path d="M12 22h8" stroke="#1d2440" stroke-width="2" stroke-linecap="round"/></svg>';
-const photoOf = (p) => {
-  if (p?.bot) return `<div class="ph bot">${BOT_FACE}</div>`;
-  return p?.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((p?.name || '?')[0])}</div>`;
-};
+const photoOf = (p) => (p?.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((p?.name || '?')[0])}</div>`);
 
 // Сортировка: козыри слева, затем масти, внутри масти — от младших к старшим.
 const sortKey = (c) => (c[1] === state.trump ? 0 : 20 * (1 + 'SHCD'.indexOf(c[1]))) + RANKS.indexOf(c[0]);
@@ -57,14 +52,16 @@ function send(msg) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
 
+let reconnect;
 function connect() {
+  if (!roomId) return;
   if (!window.CONFIG.SERVER_URL) return void showMessage('Сервер не настроен');
   socket = new WebSocket(`${window.CONFIG.SERVER_URL.replace(/^http/, 'ws')}/room/${roomId}`);
-  socket.onopen = () => send({ type: 'hello', initData: tg.initData, opts: createOpts, solo: createSolo });
+  socket.onopen = () => send({ type: 'hello', initData: tg.initData, opts: createOpts });
   socket.onclose = () => {
     if (!state) showMessage('Подключение…');
     $('status').textContent = 'Переподключение…';
-    setTimeout(connect, 2000);
+    reconnect = setTimeout(connect, 2000);
   };
   socket.onmessage = (e) => {
     const msg = JSON.parse(e.data);
@@ -73,7 +70,6 @@ function connect() {
     if (msg.type === 'chat') return onChat(msg.msg);
     if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
     createOpts = null;
-    createSolo = false;
     if (msg.type === 'lobby') {
       lobby = msg;
       return showLobby();
@@ -269,22 +265,65 @@ function showMessage(text, withMenu = false) {
 
 function profileHTML() {
   const p = { name: me.first_name || 'Игрок', photo: me.photo_url };
-  return `<div class="panel"><div class="me-row">${photoOf(p)}<div><b>${esc(p.name)}</b></div></div></div>`;
+  return `<div class="panel"><div class="me-row">${photoOf(p)}<div><b>${esc(p.name)}</b><span>Бесплатная игра без ставок</span></div></div></div>`;
 }
 
-function create(opts, solo) {
+// Логотип: веер из трёх карт.
+const LOGO = `<svg class="logo" viewBox="0 0 170 108" aria-hidden="true">
+  <g transform="rotate(-27 85 104)"><rect x="59" y="8" width="52" height="76" rx="8" fill="#fffdf6" stroke="#1d2440" stroke-width="3"/><text x="66" y="32" font-family="Georgia,serif" font-weight="700" font-size="21" fill="#c4162a">Q</text><text x="67" y="52" font-size="17" fill="#c4162a">♦</text><text x="85" y="70" font-size="30" fill="#c4162a" text-anchor="middle">♦</text></g>
+  <g transform="rotate(27 85 104)"><rect x="59" y="8" width="52" height="76" rx="8" fill="#fffdf6" stroke="#1d2440" stroke-width="3"/><text x="66" y="32" font-family="Georgia,serif" font-weight="700" font-size="21" fill="#c4162a">K</text><text x="67" y="52" font-size="17" fill="#c4162a">♥</text><text x="85" y="70" font-size="30" fill="#c4162a" text-anchor="middle">♥</text></g>
+  <g><rect x="59" y="2" width="52" height="76" rx="8" fill="#fffdf6" stroke="#1d2440" stroke-width="3"/><text x="66" y="26" font-family="Georgia,serif" font-weight="700" font-size="21" fill="#17181c">A</text><text x="67" y="46" font-size="17" fill="#17181c">♠</text><text x="85" y="64" font-size="34" fill="#17181c" text-anchor="middle">♠</text></g>
+</svg>`;
+
+function showMenu() {
+  setScreen(`<div class="hero">${LOGO}<h1>Durak Master<small>Дурак онлайн с друзьями</small></h1></div>${profileHTML()}
+    <button class="big" id="find">Найти игру</button><button class="big ghost" id="create">Создать игру</button><div class="err"></div>`);
+  $('find').onclick = showFind;
+  $('create').onclick = showSettings;
+}
+
+function create(opts) {
   roomId = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
   createOpts = opts;
-  createSolo = solo;
   showMessage('Создаём лобби…');
   connect();
 }
 
-function showMenu() {
-  setScreen(`${SCREEN_HEAD}${profileHTML()}<button class="big" id="quick">Играть с ботом</button><button class="big ghost" id="create">Создать игру</button><div class="err"></div>`);
-  $('quick').onclick = () => create({ seats: 2, deckSize: 36, transfer: false }, true);
-  $('create').onclick = showSettings;
+function join(id) {
+  roomId = id;
+  createOpts = null;
+  showMessage('Подключаемся…');
+  connect();
 }
+
+// Выход в меню: из лобби — освобождаем место, из партии — засчитывается поражение.
+function leaveRoom() {
+  clearTimeout(reconnect);
+  if (socket) {
+    socket.onclose = null;
+    send({ type: 'leave' });
+    socket.close();
+  }
+  socket = state = prev = lobby = roomId = createOpts = null;
+  selected = null;
+  nodes.forEach((el) => el.remove());
+  nodes.clear();
+  $('avatars').replaceChildren();
+  $('reactPanel').hidden = true;
+  chatLog.replaceChildren();
+  setUnread(0);
+  setChat(false);
+  showMenu();
+}
+
+function askLeave() {
+  const text = 'Выйти из игры? Вам засчитается поражение.';
+  const go = (ok) => ok && leaveRoom();
+  if (!state || state.over) return leaveRoom();
+  if (tg.showConfirm) tg.showConfirm(text, go);
+  else go(confirm(text));
+}
+$('exitBtn').onclick = askLeave;
 
 const modeLabel = (o) => (o.transfer ? 'Переводной' : 'Подкидной');
 
@@ -297,19 +336,64 @@ function showSettings() {
     <div class="panel"><h3>Игроков</h3>${seg('seats', [[2, '2'], [3, '3'], [4, '4']])}
       <h3>Колода</h3>${seg('deckSize', [[24, '24 карты'], [36, '36 карт'], [52, '52 карты']])}
       <h3>Вид игры</h3>${seg('transfer', [[false, 'Подкидной'], [true, 'Переводной']])}
+      <h3>Стол</h3>${seg('public', [[true, 'Открытый'], [false, 'По приглашению']])}
       <h3>Честность</h3>${seg('fair', [[true, 'Честная'], [false, 'Шулерская · скоро', true]])}</div>
-    <button class="big" id="go">Создать лобби</button><button class="big ghost" id="bots">Играть с ботами</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
+    <button class="big" id="go">Создать стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   screenEl.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = () => {
       const key = b.parentElement.dataset.key;
       if (key === 'fair') return;
-      form[key] = key === 'transfer' ? b.dataset.v === 'true' : Number(b.dataset.v);
+      form[key] = ['transfer', 'public'].includes(key) ? b.dataset.v === 'true' : Number(b.dataset.v);
       showSettings();
     };
   });
   $('back').onclick = showMenu;
-  $('go').onclick = () => create({ ...form }, false);
-  $('bots').onclick = () => create({ ...form }, true);
+  $('go').onclick = () => create({ ...form });
+}
+
+// Найти игру: список открытых столов и «Быстрая игра» — войти за первый стол или создать свой и ждать соперника.
+async function fetchTables() {
+  const res = await fetch(`${window.CONFIG.SERVER_URL}/match/list`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('list');
+  return res.json();
+}
+
+function tableRow(t) {
+  return `<div class="slot"><div class="ph">${esc((t.host || '?')[0])}</div><b>${esc(t.host)}<span class="sub">${modeLabel(t.opts)} · ${t.opts.deckSize} карт</span></b><span class="fill">${t.players}/${t.opts.seats}</span><button class="mini add" data-join="${esc(t.id)}">Играть</button></div>`;
+}
+
+let findTimer;
+async function showFind() {
+  clearInterval(findTimer);
+  setScreen(`${SCREEN_HEAD}<div class="panel"><h3>Открытые столы</h3><div class="slots" id="tables"><div class="err">Ищем столы…</div></div></div>
+    <button class="big" id="quick">Быстрая игра</button><button class="big ghost" id="create">Создать свой стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
+  screenEl.dataset.view = 'find';
+  $('back').onclick = () => { clearInterval(findTimer); showMenu(); };
+  $('create').onclick = () => { clearInterval(findTimer); showSettings(); };
+  $('quick').onclick = async () => {
+    clearInterval(findTimer);
+    try {
+      const [first] = await fetchTables();
+      if (first) return join(first.id);
+    } catch { /* список недоступен — создадим свой стол */ }
+    create({ seats: 2, deckSize: 36, transfer: false, public: true });
+  };
+  const load = async () => {
+    if (screenEl.dataset.view !== 'find') return clearInterval(findTimer);
+    let html;
+    try {
+      const list = await fetchTables();
+      html = list.length ? list.map(tableRow).join('') : '<div class="slot empty">Открытых столов пока нет. Создайте свой или нажмите «Быстрая игра».</div>';
+    } catch {
+      html = '<div class="err">Не удалось загрузить список</div>';
+    }
+    const box = $('tables');
+    if (!box || screenEl.dataset.view !== 'find') return;
+    box.innerHTML = html;
+    box.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => { clearInterval(findTimer); join(b.dataset.join); }; });
+  };
+  load();
+  findTimer = setInterval(load, 4000);
 }
 
 function showLobby() {
@@ -317,9 +401,9 @@ function showLobby() {
   const host = you === 0;
   const slots = Array.from({ length: opts.seats }, (_, i) => {
     const p = players[i];
-    if (!p) return `<div class="slot empty"><span>Ждём игрока…</span>${host ? '<button class="mini add" data-add>+ Бот</button>' : ''}</div>`;
-    const tags = `${i === 0 ? ' <span style="opacity:.6">· создатель</span>' : ''}${i === you ? ' <span style="opacity:.6">· вы</span>' : ''}${p.bot ? ' <span style="opacity:.6">· бот</span>' : ''}`;
-    return `<div class="slot">${photoOf(p)}<b>${esc(p.name)}${tags}</b>${host && p.bot ? `<button class="mini" data-kick="${i}" aria-label="Убрать бота">Убрать</button>` : ''}</div>`;
+    if (!p) return '<div class="slot empty">Ждём игрока…</div>';
+    const tags = `${i === 0 ? ' <span style="opacity:.6">· создатель</span>' : ''}${i === you ? ' <span style="opacity:.6">· вы</span>' : ''}`;
+    return `<div class="slot">${photoOf(p)}<b>${esc(p.name)}${tags}</b></div>`;
   }).join('');
   // Экран собираем один раз, дальше меняем только верхнюю часть: иначе чат терял бы введённый текст и фокус.
   if (screenEl.dataset.view !== 'lobby') {
@@ -328,18 +412,18 @@ function showLobby() {
     mountChat(screenEl.querySelector('.chatpanel'));
   }
   $('lobbyBody').innerHTML = `
-    <div class="panel"><div class="chips"><span>${modeLabel(opts)}</span><span>${opts.deckSize} карт</span><span>до ${opts.seats} игроков</span><span>Честная</span></div></div>
+    <div class="panel"><div class="chips"><span>${modeLabel(opts)}</span><span>${opts.deckSize} карт</span><span>${opts.public ? 'Открытый стол' : 'По приглашению'}</span></div></div>
     <div class="panel"><h3>Игроки ${players.length}/${opts.seats}</h3><div class="slots">${slots}</div></div>
     <button class="big ghost" id="invite">Пригласить друзей</button>
     ${host ? `<button class="big" id="start" ${players.length < 2 ? 'disabled style="opacity:.5"' : ''}>Начать игру</button>` : '<div class="err" style="color:#fff9">Ждём, пока создатель начнёт игру</div>'}
+    <button class="big ghost" id="leave">Выйти</button>
     <div class="err"></div>`;
   $('invite').onclick = () => {
     const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
     tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
   };
   if (host) $('start').onclick = () => send({ type: 'start' });
-  screenEl.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => send({ type: 'addBot' }); });
-  screenEl.querySelectorAll('[data-kick]').forEach((b) => { b.onclick = () => send({ type: 'kickBot', seat: Number(b.dataset.kick) }); });
+  $('leave').onclick = leaveRoom;
 }
 
 function faceHTML(c) {
@@ -613,6 +697,7 @@ function statusText() {
   const s = state;
   const name = (p) => s.players[p].name;
   if (s.over) {
+    if (s.left) return s.loser === s.you ? 'Вы вышли из игры' : `${name(s.loser)} вышел${s.n === 2 ? ' — вы победили' : ' — он дурак'}`;
     if (s.loser === null) return 'Ничья';
     if (s.loser === s.you) return s.timedOut ? 'Время вышло — вы проиграли' : 'Вы дурак';
     if (s.timedOut) return `${name(s.loser)} не успел${s.n === 2 ? ' — вы победили' : ''}`;
@@ -631,9 +716,9 @@ function renderAvatars() {
     if (!el) {
       el = document.createElement('div');
       el.id = `av${seat}`;
-      el.className = 'avatar';
       box.append(el);
     }
+    el.className = `avatar ${seat === state.you ? 'me' : 'opp'}`;
     const ms = Math.max(0, deadlineAt - Date.now());
     avatar(el, p, state.actor === seat, ms, state.turnMs, seat === state.you ? null : state.counts[seat], !state.over && seat === state.defender);
   });

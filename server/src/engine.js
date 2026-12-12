@@ -27,6 +27,7 @@ export function cleanOpts(o = {}) {
     seats: [2, 3, 4].includes(o.seats) ? o.seats : 2,
     deckSize: [24, 36, 52].includes(o.deckSize) ? o.deckSize : 36,
     transfer: o.transfer === true,
+    public: o.public === true, // открытый стол виден в «Найти игру»
   };
 }
 
@@ -192,6 +193,16 @@ export function timeout(state) {
   return g;
 }
 
+// Игрок вышел посреди партии: ему засчитывается поражение.
+export function forfeit(state, player) {
+  const g = structuredClone(state);
+  if (g.over) return g;
+  g.over = true;
+  g.loser = player;
+  g.left = true;
+  return g;
+}
+
 // То, что видит конкретный игрок: чужие карты и колода не отдаются.
 export function viewFor(g, player) {
   return {
@@ -213,6 +224,7 @@ export function viewFor(g, player) {
     loser: g.loser,
     out: g.out,
     timedOut: !!g.timedOut,
+    left: !!g.left,
     actor: actor(g),
   };
 }
