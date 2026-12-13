@@ -74,6 +74,8 @@ function connect() {
     if (msg.type === 'chat') return onChat(msg.msg);
     if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
     if (msg.type === 'kicked') return onKicked(msg.reason);
+    if (msg.type === 'peek') return showPeek(msg.seat, msg.cards, msg.ms);
+    if (msg.type === 'toast') return flash(msg.text);
     createOpts = null;
     prev = state;
     state = msg.type === 'lobby' ? lobbyState(msg) : msg;
@@ -86,6 +88,14 @@ function connect() {
     syncOrder();
     render();
   };
+}
+
+let flashTimer;
+// Короткое сообщение в строке статуса (например «Отмена хода»).
+function flash(text, ms = 2600) {
+  $('status').textContent = text;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => state && render(), ms);
 }
 
 function onError(message) {
@@ -200,20 +210,19 @@ window.visualViewport?.addEventListener('scroll', fitSheet);
 // ---------- реакции ----------
 const STK = window.STICKERS;
 const REACTION_IDS = Object.keys(STK);
-$('reactBtn').innerHTML = STK.cool;
 $('reactPanel').innerHTML = REACTION_IDS.map((id) => `<button data-id="${id}" aria-label="${window.STICKER_NAMES[id]}">${STK[id]}</button>`).join('');
-$('reactBtn').onclick = () => {
+// Нажали на свою аватарку — открылась панель реакций. После выбора она остаётся открытой, чтобы можно было слать подряд.
+function toggleReact() {
+  if (!state || chatOpen) return;
   $('reactPanel').hidden = !$('reactPanel').hidden;
-  $('reactPanel').style.bottom = `${$('bar').offsetHeight + 10}px`;
-};
+  $('reactPanel').style.bottom = `${$('bar').offsetHeight + 12}px`;
+}
 $('reactPanel').onclick = (e) => {
   const id = e.target.closest('button')?.dataset.id;
-  if (!id) return;
-  send({ type: 'react', id });
-  $('reactPanel').hidden = true;
+  if (id) send({ type: 'react', id });
 };
 $('board').addEventListener('pointerdown', (e) => {
-  if (!$('reactPanel').hidden && !e.target.closest('#reactPanel, #reactBtn')) $('reactPanel').hidden = true;
+  if (!$('reactPanel').hidden && !e.target.closest('#reactPanel, .avatar.me')) $('reactPanel').hidden = true;
 });
 
 // Где над аватаркой показывать всплывающее: у соперников — под плиткой, у себя — над ней.
@@ -233,8 +242,13 @@ function showReaction(seat, id) {
   const el = document.createElement('div');
   el.className = 'react';
   el.innerHTML = STK[id];
-  el.style.cssText = `left:${a.left}px;top:${a.top}px`;
+  // при спаме реакции не должны ложиться ровно друг на друга: чуть разбрасываем и держим не больше шести на игрока
+  const jitter = () => (Math.random() - 0.5) * 30;
+  el.dataset.seat = seat;
+  el.style.cssText = `left:${a.left + jitter()}px;top:${a.top + jitter() / 2}px`;
   el.addEventListener('animationend', () => el.remove());
+  const old = $('avatars').querySelectorAll(`.react[data-seat="${seat}"]`);
+  if (old.length >= 6) old[0].remove();
   $('avatars').append(el);
 }
 
@@ -248,6 +262,59 @@ function showBubble(seat, text) {
   if (!a) return void el.remove();
   el.style.cssText = `left:${a.left}px;top:${a.top}px`;
   el.addEventListener('animationend', () => el.remove());
+}
+
+
+// ---------- возможности: отмена хода, подглядеть карты, подсветка ходов ----------
+// Пока бесплатные, но сервер даёт каждую ограниченное число раз за партию (в будущем будут платными).
+const PERK_ICONS = {
+  undo: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="11" y="9" width="15" height="19" rx="3" fill="#fde8eb" stroke-width="2"/><path d="M13 7H9m0 0 3.2-3.2M9 7l3.2 3.2"/><path d="M9 7c0 6.5 4 9 9 9"/></svg>',
+  peek: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16C7.5 8.5 24.5 8.5 29 16C24.5 23.5 7.5 23.5 3 16Z" fill="#fde8eb"/><circle cx="16" cy="16" r="4.2" fill="#d4182c"/></svg>',
+  hint: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="8" width="15" height="20" rx="3" fill="#fde8eb" stroke-width="2"/><path d="M24.5 3.5l1.4 3.6 3.6 1.4-3.6 1.4-1.4 3.6-1.4-3.6-3.6-1.4 3.6-1.4Z" fill="#ffd84a"/></svg>',
+};
+const PERK_NAMES = { undo: 'Undo', peek: 'Peek', hint: 'Hint' };
+let peekPick = false; // ждём, чьи карты подсмотреть (в партии на троих и больше)
+for (const name of Object.keys(PERK_ICONS)) $(`perk${PERK_NAMES[name]}`).innerHTML = `${PERK_ICONS[name]}<b class="uses"></b>`;
+
+$('perkUndo').onclick = () => send({ type: 'perk', name: 'undo' });
+$('perkHint').onclick = () => send({ type: 'perk', name: 'hint' });
+$('perkPeek').onclick = () => {
+  if (state.n === 2) return send({ type: 'perk', name: 'peek' });
+  peekPick = !peekPick;
+  render();
+};
+
+function renderPerks() {
+  const live = state && !state.lobby && !state.over;
+  $('tools').classList.toggle('off', !live);
+  for (const name of Object.keys(PERK_ICONS)) {
+    const btn = $(`perk${PERK_NAMES[name]}`);
+    const left = state?.perks?.[name] ?? 0;
+    btn.querySelector('.uses').textContent = left;
+    btn.disabled = !live || left <= 0;
+    btn.classList.toggle('on', name === 'hint' && !!state?.perks?.hintOn);
+  }
+}
+
+// Подсмотренные карты соперника видны несколько секунд, потом прячутся.
+function showPeek(seat, cards, ms) {
+  if (!state) return;
+  peekPick = false;
+  const S = sizes();
+  const sp = seatSpots(S)[seat];
+  if (!sp) return;
+  document.querySelector('#avatars .peek')?.remove();
+  const el = document.createElement('div');
+  el.className = 'peek';
+  const w = Math.min(54, Math.floor((S.W - 40) / (0.38 + 0.62 * cards.length)));
+  el.style.cssText = `--w:${w}px;--h:${Math.round(w * 1.45)}px;visibility:hidden`;
+  el.innerHTML = cards.map((c) => `<div class="card${c[1] === 'H' || c[1] === 'D' ? ' red' : ''}">${faceHTML(c)}</div>`).join('');
+  $('avatars').append(el);
+  const left = Math.min(Math.max(sp.cx - el.offsetWidth / 2, 8), S.W - el.offsetWidth - 8);
+  el.style.cssText += `;left:${left}px;top:${sp.top + 72}px;visibility:visible`;
+  setTimeout(() => el.classList.add('out'), Math.max(0, ms - 450));
+  setTimeout(() => el.remove(), ms);
+  render();
 }
 
 
@@ -313,6 +380,8 @@ function leaveRoom() {
 
 function resetLocal() {
   clearInterval(ticker);
+  peekPick = false;
+  document.querySelector('#avatars .peek')?.remove();
   socket = state = prev = roomId = createOpts = null;
   selected = null;
   nodes.forEach((el) => el.remove());
@@ -510,16 +579,24 @@ function layout(S, spots) {
   const u = S.w * ts;
   const cell = u * 1.4;
   const gap = S.w * 0.12;
-  const rows = Math.ceil(g.table.length / 3);
-  g.table.forEach((p, i) => {
+  // если можно перевести, в ряд добавляется пунктирное место «Перевод»
+  const total = g.table.length + (g.transfer?.length ? 1 : 0);
+  const rows = Math.ceil(total / 3);
+  const slot = (i) => {
     const row = Math.floor(i / 3);
-    const inRow = Math.min(3, g.table.length - row * 3);
-    const x = S.W / 2 - (inRow * cell + (inRow - 1) * gap) / 2 + (i % 3) * (cell + gap) + u / 2 - S.w / 2;
-    const y = S.cy - S.h / 2 + (row - (rows - 1) / 2) * S.h * ts * 1.16;
+    const inRow = Math.min(3, total - row * 3);
+    return {
+      x: S.W / 2 - (inRow * cell + (inRow - 1) * gap) / 2 + (i % 3) * (cell + gap) + u / 2 - S.w / 2,
+      y: S.cy - S.h / 2 + (row - (rows - 1) / 2) * S.h * ts * 1.16,
+    };
+  };
+  g.table.forEach((p, i) => {
+    const { x, y } = slot(i);
     const lean = ((p.a.charCodeAt(0) * 7 + p.a.charCodeAt(1)) % 9) - 4;
     list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, s: ts, tilt: 10, zone: 'table' });
     if (p.d) list.push({ key: p.d, face: p.d, x: x + u * 0.4, y: y + S.h * ts * 0.14, r: lean + 9, z: 8, s: ts, tilt: 10, zone: 'table' });
   });
+  if (g.transfer?.length) list.push({ key: 'ghost', ghost: true, ...slot(g.table.length), r: 0, z: 0, s: ts, tilt: 10, zone: 'ghost' });
   handOrder.forEach((c, i) => {
     const p = { key: c, face: c, ...fan(i, g.hand.length, S, S.handY, 1), zone: 'hand' };
     if (c === selected) p.y -= 28;
@@ -535,12 +612,14 @@ function throwerSpot(spots) {
   return seat >= 0 ? spots[seat] : null;
 }
 
+const GHOST = '<div class="ghostface"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20c0-7 5-11 13-11h4M21 4l5 5-5 5"/></svg><span>Перевод</span></div>';
+
 function spawn(item, S, spots) {
   const el = document.createElement('div');
   const red = item.face && (item.face[1] === 'H' || item.face[1] === 'D');
-  el.className = `card${item.face ? '' : ' back'}${red ? ' red' : ''}`;
-  el.innerHTML = item.face ? faceHTML(item.face) : '<div class="face"></div>';
-  let from = item.from || { ...S.deck, r: -20 };
+  el.className = `card${item.face ? '' : ' back'}${red ? ' red' : ''}${item.ghost ? ' ghost' : ''}`;
+  el.innerHTML = item.ghost ? GHOST : item.face ? faceHTML(item.face) : '<div class="face"></div>';
+  let from = item.ghost ? { x: item.x, y: item.y, s: 0.5 } : item.from || { ...S.deck, r: -20 };
   if (item.zone === 'table') {
     const sp = throwerSpot(spots) || Object.values(spots).find((s) => !s.me) || { fx: S.W / 2, fy: 100 };
     from = { x: sp.fx - S.w / 2, y: sp.fy, r: 180, z: 120 };
@@ -577,7 +656,11 @@ function draw() {
     el.dataset.zone = item.zone;
     el.dataset.card = item.face || '';
     el.classList.toggle('selected', item.key === selected);
-    el.style.zIndex = { deck: 1, pile: 1, opponent: 10, table: 20, hand: 30 }[item.zone] + (item.z + 2);
+    el.style.zIndex = { deck: 1, pile: 1, opponent: 10, ghost: 12, table: 20, hand: 30 }[item.zone] + (item.z + 2);
+    // подсветка ходов (если включена): сыграть можно жёлтыми, остальные притушены
+    const mark = item.zone === 'hand' && state.playable ? (state.playable.includes(item.key) ? 'ok' : state.actor === state.you ? 'no' : '') : '';
+    el.classList.toggle('playable', mark === 'ok');
+    el.classList.toggle('unplayable', mark === 'no');
     el.style.transform = pose(item);
   }
 
@@ -596,7 +679,8 @@ function draw() {
 
 const beats = (d, a) => (d[1] === a[1] ? RANKS.indexOf(d[0]) > RANKS.indexOf(a[0]) : d[1] === state.trump);
 const isDefender = () => state.defender === state.you;
-const canTransfer = (c) => state.opts.transfer && isDefender() && !state.taking && state.table.length > 0 && state.table.every((p) => !p.d) && state.table[0].a[0] === c[0];
+// Какие карты можно перевести, считает сервер: он знает и про число карт у следующего игрока.
+const canTransfer = (c) => !!state.transfer?.includes(c);
 
 // Бросок карты: атака, подкидывание, отбой или перевод. target — карта, на которую её бросили.
 function play(card, target) {
@@ -611,6 +695,10 @@ function play(card, target) {
 function grab(e, el) {
   if (!state || state.over) return;
   const { zone, card } = el.dataset;
+  if (zone === 'ghost') {
+    if (selected && canTransfer(selected)) send({ type: 'transfer', card: selected });
+    return;
+  }
   if (zone === 'table') {
     if (selected) play(selected, card);
     return;
@@ -639,6 +727,8 @@ function grab(e, el) {
     lastX = m.clientX;
     const x = box.left + box.width / 2 - w / 2 + dx;
     if (mode === 'throw') {
+      const over = document.elementsFromPoint(m.clientX, m.clientY).some((n) => n.classList?.contains('ghost'));
+      nodes.get('ghost')?.classList.toggle('hot', over && canTransfer(card));
       const y = box.top + box.height / 2 - h / 2 + dy;
       el.style.transform = `translate3d(${x}px,${y}px,60px) rotateX(12deg) rotateY(${swing}deg) rotate(${swing / 4}deg) scale(1.08)`;
       return;
@@ -680,7 +770,10 @@ function grab(e, el) {
       el.style.transform = home;
     }
   };
-  el.onpointerup = el.onpointercancel = finish;
+  el.onpointerup = el.onpointercancel = (u) => {
+    nodes.get('ghost')?.classList.remove('hot');
+    finish(u);
+  };
 }
 
 // Плитка-аватарка: у того, чей ход, зелёное кольцо по контуру плавно убывает за время хода и краснеет к концу.
@@ -745,8 +838,9 @@ function renderAvatars() {
       el.onclick = invite;
       continue;
     }
-    el.onclick = null;
-    el.className = `avatar ${seat === state.you ? 'me' : 'opp'}${p.gone ? ' gone' : ''}`;
+    const picking = peekPick && seat !== state.you && !p.gone;
+    el.onclick = seat === state.you ? toggleReact : picking ? () => { peekPick = false; send({ type: 'perk', name: 'peek', seat }); render(); } : null;
+    el.className = `avatar ${seat === state.you ? 'me' : 'opp'}${p.gone ? ' gone' : ''}${picking ? ' pick' : ''}`;
     avatar(el, p, {
       active: state.actor === seat,
       ms: Math.max(0, deadlineAt - Date.now()),
@@ -784,9 +878,10 @@ function renderHint() {
 
 function render() {
   const s = state;
-  $('status').textContent = statusText();
+  $('status').textContent = peekPick ? 'Выберите, чьи карты подсмотреть' : statusText();
   renderAvatars();
   renderHint();
+  renderPerks();
 
   const actions = [];
   const open = s.table.some((p) => !p.d);
@@ -794,7 +889,7 @@ function render() {
     if (s.you === 0) actions.push(button('Начать', () => send({ type: 'start' }), s.players.length < 2));
     actions.push(button('Пригласить', invite));
   } else if (s.over) {
-    if (!s.players[s.you]?.gone && s.readyLeft) actions.push(s.ready[s.you] ? button('Ждём остальных…', null, true) : button('Играть', () => send({ type: 'ready' })));
+    if (!s.players[s.you]?.gone && s.readyLeft) actions.push(s.ready[s.you] ? button('Ждём…', null, true) : button('Играть', () => send({ type: 'ready' })));
   } else if (isDefender()) {
     if (selected && canTransfer(selected)) actions.push(button('Перевести', () => send({ type: 'transfer', card: selected })));
     if (!s.taking && open) actions.push(button('Беру', () => send({ type: 'take' })));

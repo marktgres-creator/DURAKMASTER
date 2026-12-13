@@ -36,7 +36,8 @@ function harness() {
   };
   const say = (ws, msg) => room.webSocketMessage(ws, JSON.stringify(msg));
   const last = (ws, type) => ws.out.findLast((m) => m.type === type);
-  return { room, store, alarms, sockets, calls, join, say, last };
+  const out = (ws, type) => ws.out.filter((m) => m.type === type);
+  return { room, store, alarms, sockets, calls, join, say, last, out };
 }
 
 test('чат: сообщения доходят всем, новичок получает историю, таймер хода не трогается', async () => {
@@ -235,6 +236,131 @@ test('переподключение не сбрасывает таймер хо
   await new Promise((r) => setTimeout(r, 15));
   await h.join(1); // тот же игрок открыл приложение заново
   assert.equal(stored(h).deadline, before);
+});
+
+// Партия с заранее заданными руками: удобно проверять возможности без случайных раздач.
+async function rig(h, hands, extra = {}) {
+  const room = await h.room.load();
+  Object.assign(room.game, { hands, trump: 'H', attacker: 0, defender: 1, table: [], taking: false, passed: [], ...extra });
+  await h.room.commit(room);
+}
+
+test('отмена хода: откат к состоянию перед последним своим броском, один раз за партию', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  await h.say(a, { type: 'attack', card: '6S' });
+  await h.say(b, { type: 'defend', card: '7S', target: '6S' });
+  assert.equal(h.last(a, 'state').table[0].d, '7S');
+  await h.say(a, { type: 'perk', name: 'undo' });
+  const g = h.last(a, 'state');
+  assert.deepEqual(g.table, [], 'стол очищен');
+  assert.deepEqual(g.hand, ['6S', '9C', 'KD'], 'карта вернулась в руку');
+  assert.deepEqual(h.last(b, 'state').hand, ['7S', 'AC', '8D'], 'и отбивающая карта соперника вернулась');
+  assert.equal(g.perks.undo, 0);
+  assert.equal(g.actor, 0, 'ход снова за тем, кто отменял');
+  assert.equal(h.last(a, 'toast').text, 'Отмена хода: u1');
+  assert.equal(h.last(b, 'toast').text, 'Отмена хода: u1');
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(a, 'error').message, 'Уже использовано');
+  await h.say(b, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(b, 'error').message, 'Нечего отменять', 'у соперника после отката своих бросков нет');
+});
+
+test('подглядеть: карты видит только тот, кто подглядывает, один раз за партию', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  await rig(h, [['6S', '9C'], ['7S', 'AC', '8D']]);
+  await h.say(a, { type: 'perk', name: 'peek' });
+  assert.deepEqual(h.last(a, 'peek'), { type: 'peek', seat: 1, cards: ['7S', 'AC', '8D'], ms: 6000 });
+  assert.equal(h.out(b, 'peek').length, 0, 'соперник ничего не получает');
+  assert.equal(h.last(a, 'state').perks.peek, 0);
+  await h.say(a, { type: 'perk', name: 'peek' });
+  assert.equal(h.last(a, 'error').message, 'Уже использовано');
+
+  const t = harness();
+  const [x, y, z] = [await t.join(1, { seats: 3 }), await t.join(2), await t.join(3)];
+  await t.say(x, { type: 'perk', name: 'peek', seat: 0 });
+  assert.equal(t.last(x, 'error').message, 'Некого подглядывать', 'себя подглядывать нельзя');
+  await t.say(x, { type: 'perk', name: 'peek', seat: 2 });
+  assert.equal(t.last(x, 'peek').seat, 2);
+  assert.equal(t.out(y, 'peek').length + t.out(z, 'peek').length, 0);
+});
+
+test('подсветка: включается один раз, действует всю партию, только на своём ходу и только для себя', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  assert.equal(h.last(a, 'state').playable, undefined, 'без включения подсветки нет');
+  await h.say(a, { type: 'perk', name: 'hint' });
+  let g = h.last(a, 'state');
+  assert.deepEqual([...g.playable].sort(), ['6S', '9C', 'KD']);
+  assert.equal(g.perks.hint, 0);
+  assert.equal(g.perks.hintOn, true);
+  assert.equal(h.last(b, 'state').playable, undefined, 'у соперника подсветки нет');
+  await h.say(a, { type: 'perk', name: 'hint' });
+  assert.equal(h.last(a, 'error').message, 'Уже использовано');
+  await h.say(a, { type: 'attack', card: '9C' });
+  g = h.last(a, 'state');
+  assert.deepEqual(g.playable, [], 'ход соперника — подсвечивать нечего');
+  assert.equal(g.perks.hintOn, true, 'но подсветка остаётся включённой');
+  await h.say(b, { type: 'defend', card: 'AC', target: '9C' });
+  g = h.last(a, 'state');
+  assert.deepEqual(g.playable, [], 'подкидывать можно только 9 и A: у Марка их нет, значит нечем');
+});
+
+test('возможности работают только в идущей партии, а новая партия возвращает их', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  await h.say(a, { type: 'perk', name: 'hint' });
+  assert.equal(h.last(a, 'error').message, 'Сейчас нельзя', 'пока стол ждёт игроков, партии нет');
+  const b = await h.join(2);
+  await h.say(a, { type: 'perk', name: 'hint' });
+  assert.equal(h.last(a, 'state').perks.hintOn, true);
+  await h.say(a, { type: 'perk', name: 'teleport' });
+  assert.equal(h.last(a, 'error').message, 'Неизвестная возможность');
+  // партия окончена: возможности недоступны, а в новой раздаются заново
+  const room = await h.room.load();
+  room.game.over = true;
+  room.game.loser = 1;
+  await h.room.commit(room);
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(a, 'error').message, 'Сейчас нельзя');
+  await h.say(a, { type: 'ready' });
+  await h.say(b, { type: 'ready' });
+  const g = h.last(a, 'state');
+  assert.deepEqual(g.perks, { undo: 1, peek: 1, hint: 1, hintOn: false });
+});
+
+test('отбивающий в переводном видит, какими картами можно перевести', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2, transfer: true });
+  const b = await h.join(2);
+  await rig(h, [['7H', '6S', '9C'], ['7S', 'AC', '8D']]);
+  assert.deepEqual(h.last(b, 'state').transfer, [], 'пока стола нет, переводить нечего');
+  await h.say(a, { type: 'attack', card: '7H' });
+  assert.deepEqual(h.last(b, 'state').transfer, ['7S']);
+  assert.deepEqual(h.last(a, 'state').transfer, [], 'атакующему маркер не нужен');
+  const c = harness();
+  await c.join(1, { seats: 2 });
+  const d = await c.join(2);
+  await rig(c, [['7H', '6S'], ['7S', 'AC']]);
+  await c.say(c.sockets[0], { type: 'attack', card: '7H' });
+  assert.deepEqual(c.last(d, 'state').transfer, [], 'в подкидном маркера нет');
+});
+
+test('реакциями можно спамить: подряд идущие доходят, отсекаем только автокликер', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  await h.join(2);
+  for (let i = 0; i < 4; i++) {
+    await h.say(a, { type: 'react', id: 'lol' });
+    await new Promise((r) => setTimeout(r, 130));
+  }
+  assert.equal(a.out.filter((m) => m.type === 'reaction').length, 4);
 });
 
 test('список столов: добавление, удаление и срок жизни', async () => {

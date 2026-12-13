@@ -204,6 +204,32 @@ export function forfeit(state, player) {
 }
 
 // То, что видит конкретный игрок: чужие карты и колода не отдаются.
+function accepts(g, player, action) {
+  try {
+    apply(g, player, action);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Какие карты игрок может сейчас перевести (нужно для маркера «перевод» на столе).
+export function transferCards(g, player) {
+  if (g.over || player !== g.defender) return [];
+  return g.hands[player].filter((c) => accepts(g, player, { type: 'transfer', card: c }));
+}
+
+// Какими картами игрок может сходить прямо сейчас (для подсветки).
+export function playableCards(g, player) {
+  if (g.over || actor(g) !== player) return [];
+  const hand = g.hands[player];
+  if (player === g.defender) {
+    const open = g.table.filter((p) => !p.d);
+    return hand.filter((c) => accepts(g, player, { type: 'transfer', card: c }) || open.some((p) => accepts(g, player, { type: 'defend', card: c, target: p.a })));
+  }
+  return hand.filter((c) => accepts(g, player, { type: 'attack', card: c }));
+}
+
 export function viewFor(g, player) {
   return {
     you: player,
@@ -226,5 +252,6 @@ export function viewFor(g, player) {
     timedOut: !!g.timedOut,
     left: !!g.left,
     actor: actor(g),
+    transfer: transferCards(g, player),
   };
 }

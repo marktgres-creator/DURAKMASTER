@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, beats, viewFor, shuffledDeck, actor, timeout } from '../server/src/engine.js';
+import { newGame, apply, beats, viewFor, shuffledDeck, actor, timeout, playableCards, transferCards } from '../server/src/engine.js';
 
 test('колоды 24/36/52 без повторов', () => {
   for (const s of [24, 36, 52]) assert.equal(new Set(shuffledDeck(s)).size, s);
@@ -99,4 +99,28 @@ test('сброс считается только для отбитых раун�
   g = apply(apply(mk(), 0, { type: 'attack', card: '9C' }), 1, { type: 'take' });
   g = apply(g, 0, { type: 'done' });
   assert.equal(g.discarded, 0);
+});
+
+test('какие карты можно сыграть и перевести', () => {
+  const g = newGame(2, { deckSize: 36, transfer: true }, shuffledDeck(36));
+  g.trump = 'H';
+  g.attacker = 0;
+  g.defender = 1;
+  g.hands = [['6S', '9C', 'KD', '7H'], ['7S', '7D', 'AC', '8H', '9D']];
+  g.table = [];
+  assert.deepEqual(playableCards(g, 0).sort(), ['6S', '7H', '9C', 'KD'], 'первый ход — любой картой');
+  assert.deepEqual(playableCards(g, 1), [], 'защитнику ходить нечем, пока стола нет');
+  assert.deepEqual(transferCards(g, 1), []);
+  const t = apply(g, 0, { type: 'attack', card: '7H' });
+  assert.deepEqual(playableCards(t, 1).sort(), ['7D', '7S', '8H'], 'козырную семёрку бьёт только козырь старше, а семёрки 7♠/7♦ переводят');
+  assert.deepEqual(transferCards(t, 1).sort(), ['7D', '7S']);
+  const noTransfer = newGame(2, { deckSize: 36, transfer: false }, shuffledDeck(36));
+  noTransfer.trump = 'H'; noTransfer.attacker = 0; noTransfer.defender = 1;
+  noTransfer.hands = [['7H', '6S'], ['7D', '8H']]; noTransfer.table = [];
+  assert.deepEqual(transferCards(apply(noTransfer, 0, { type: 'attack', card: '7H' }), 1), [], 'в подкидном переводить нельзя');
+  // переводить нельзя, если у следующего не хватает карт для двух карт на столе
+  const poor = newGame(2, { deckSize: 36, transfer: true }, shuffledDeck(36));
+  poor.trump = 'H'; poor.attacker = 0; poor.defender = 1;
+  poor.hands = [['7H'], ['7D', '8H']]; poor.table = [];
+  assert.deepEqual(transferCards(apply(poor, 0, { type: 'attack', card: '7H' }), 1), [], 'у атакующего не осталось карт');
 });
