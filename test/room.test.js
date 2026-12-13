@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { Room, REACTIONS } from '../server/src/room.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Matchmaker } from '../server/src/match.js';
+import { Bank } from '../server/src/bank.js';
 
 const TOKEN = '123:test';
 function sign(id) {
@@ -12,7 +14,18 @@ function sign(id) {
   return new URLSearchParams({ ...data, hash: createHmac('sha256', secret).update(check).digest('hex') }).toString();
 }
 
-function harness() {
+// Банк на настоящем SQL (node:sqlite): комнаты общаются с ним так же, как с Durable Object.
+function makeBank() {
+  const db = new DatabaseSync(':memory:');
+  const storage = {
+    sql: { exec(q, ...b) { const st = db.prepare(q); const rows = /^\s*(select|with)/i.test(q) ? st.all(...b) : (st.run(...b), []); return { toArray: () => rows }; } },
+    transactionSync(fn) { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } },
+    setAlarm() {},
+  };
+  return new Bank({ storage }, { PAY_MOCK: '1' });
+}
+
+function harness(withBank = false) {
   const sockets = [];
   const store = new Map();
   const alarms = [];
@@ -26,6 +39,8 @@ function harness() {
   };
   const calls = [];
   const env = { BOT_TOKEN: TOKEN, MATCH: { idFromName: () => 'main', get: () => ({ fetch: async (url, init) => calls.push([new URL(url).pathname, JSON.parse(init.body)]) }) } };
+  const bank = withBank ? makeBank() : null;
+  if (bank) env.BANK = { idFromName: () => 'main', get: () => ({ fetch: (url, init) => bank.fetch(new Request(url, init)) }) };
   const room = new Room(ctx, env);
   room.roomId = 'room12345';
   const join = async (id, opts, extra = {}) => {
@@ -37,7 +52,9 @@ function harness() {
   const say = (ws, msg) => room.webSocketMessage(ws, JSON.stringify(msg));
   const last = (ws, type) => ws.out.findLast((m) => m.type === type);
   const out = (ws, type) => ws.out.filter((m) => m.type === type);
-  return { room, store, alarms, sockets, calls, join, say, last, out };
+  const give = (id, usd, adult = 1) => { bank.touch({ id, name: `u${id}`, photo: '' }); bank.run('UPDATE users SET balance = balance + ?, adult = ? WHERE id = ?', Math.round(usd * 1e6), adult, id); };
+  const money = (id) => ({ ...bank.one('SELECT balance, held FROM users WHERE id = ?', id) });
+  return { room, store, alarms, sockets, calls, join, say, last, out, bank, give, money, env };
 }
 
 test('чат: сообщения доходят всем, новичок получает историю, таймер хода не трогается', async () => {
@@ -81,7 +98,7 @@ test('чат и реакции: частые сообщения пропуска
 test('открытый стол появляется в списке, пока есть места, и пропадает, когда заполнен', async () => {
   const { calls, join } = harness();
   await join(1, { seats: 2, public: true });
-  assert.deepEqual(calls.at(-1), ['/set', { id: 'room12345', host: 'u1', opts: { seats: 2, deckSize: 36, transfer: false }, players: 1 }]);
+  assert.deepEqual(calls.at(-1), ['/set', { id: 'room12345', host: 'u1', opts: { seats: 2, deckSize: 36, transfer: false, stake: 0 }, players: 1 }]);
   await join(2);
   assert.equal(calls.at(-1)[0], '/del');
   const closed = harness();
@@ -378,4 +395,110 @@ test('список столов: добавление, удаление и ср�
   store.set('tables', old);
   assert.deepEqual(await call('/list'), []);
   assert.equal((await mm.fetch(new Request('https://match/nope'))).status, 404);
+});
+
+// ---------- ставки ----------
+const $$ = (x) => Math.round(x * 1e6);
+
+test('платный стол: вход только с деньгами и подтверждённым возрастом, ставка замораживается, выход возвращает', async () => {
+  const h = harness(true);
+  const none = await h.join(1, { seats: 2, stake: $$(1) });
+  assert.match(h.last(none, 'error').message, /18 лет/);
+  h.give(1, 0.5);
+  const poor = await h.join(1, { seats: 2, stake: $$(1) });
+  assert.match(h.last(poor, 'error').message, /Недостаточно средств/);
+  assert.equal(h.store.get('room')?.players?.length ?? 0, 0, 'стол без оплаты не создаётся');
+  h.give(1, 5); h.give(2, 5);
+  const a = await h.join(1, { seats: 3, stake: $$(1), public: true });
+  assert.deepEqual(h.money(1), { balance: $$(4.5), held: $$(1) });
+  assert.equal(h.calls.at(-1)[1].opts.stake, $$(1), 'в списке столов видна ставка');
+  const b = await h.join(2);
+  assert.deepEqual(h.money(2), { balance: $$(4), held: $$(1) });
+  await h.say(b, { type: 'leave' });
+  assert.deepEqual(h.money(2), { balance: $$(5), held: 0 }, 'ушёл из лобби — ставка вернулась');
+  assert.equal(h.last(a, 'lobby').players.length, 1);
+  const free = harness(false);
+  const f = await free.join(1, { seats: 2, stake: $$(1) });
+  assert.match(free.last(f, 'error').message, /недоступны/);
+});
+
+test('итог платной партии: банк делится по месту, результат виден за столом, статистика обновляется', async () => {
+  const h = harness(true);
+  h.give(1, 5); h.give(2, 5);
+  const a = await h.join(1, { seats: 2, stake: $$(1) });
+  const b = await h.join(2);
+  assert.equal(h.last(a, 'state').opts.stake, $$(1));
+  const room = await h.room.load();
+  room.game.over = true; room.game.loser = 1; room.game.out = [0]; // 1 вышел первым, 2 остался дураком
+  await h.room.commit(room);
+  const g = h.last(a, 'state');
+  assert.deepEqual(g.money, { stake: $$(1), pot: $$(2), rake: $$(0.1), prizes: [$$(1.9), 0] });
+  assert.deepEqual(h.money(1), { balance: $$(5.9), held: 0 });
+  assert.deepEqual(h.money(2), { balance: $$(4), held: 0 });
+  assert.equal(h.bank.one('SELECT wins FROM users WHERE id = 1').wins, 1);
+  await h.say(b, { type: 'profile', seat: 0 });
+  const p = h.last(b, 'profile');
+  assert.deepEqual([p.seat, p.name, p.games, p.wins, p.winRate], [0, 'u1', 1, 1, 100]);
+  assert.equal(p.id, undefined, 'Telegram-идентификатор игрокам не отдаём');
+  // следующая партия: каждому нужна новая ставка
+  await h.say(a, { type: 'ready' });
+  assert.deepEqual(h.money(1), { balance: $$(4.9), held: $$(1) });
+  await h.say(b, { type: 'ready' });
+  assert.equal(h.last(a, 'state').over, false);
+  assert.equal(h.last(a, 'state').money, undefined, 'у новой партии итога ещё нет');
+  assert.deepEqual(h.money(2), { balance: $$(3), held: $$(1) });
+});
+
+test('не хватает денег на следующую партию — согласиться нельзя, а ставка согласившегося, кто потом ушёл, возвращается', async () => {
+  const h = harness(true);
+  h.give(1, 1.2); h.give(2, 1);
+  const a = await h.join(1, { seats: 2, stake: $$(1) });
+  const b = await h.join(2);
+  const room = await h.room.load();
+  room.game.over = true; room.game.loser = 1; room.game.out = [0];
+  await h.room.commit(room);
+  assert.equal(h.money(2).balance, 0);
+  await h.say(b, { type: 'ready' });
+  assert.match(h.last(b, 'error').message, /Недостаточно средств/);
+  await h.say(a, { type: 'ready' }); // у первого после выигрыша хватает
+  assert.deepEqual(h.money(1), { balance: $$(1.1), held: $$(1) });
+  await h.say(a, { type: 'leave' }); // согласился и передумал
+  assert.deepEqual(h.money(1), { balance: $$(2.1), held: 0 });
+  await due(h, (r) => { r.readyUntil = Date.now() - 1; });
+  assert.equal(h.last(b, 'kicked').reason, 'Вы не подтвердили новую игру');
+});
+
+test('вылет за таймаут: ставка проиграна, владелец получает комиссию, остальные забирают банк', async () => {
+  const h = harness(true);
+  for (const id of [1, 2, 3]) h.give(id, 10);
+  const ws = [await h.join(1, { seats: 3, stake: $$(2) }), await h.join(2), await h.join(3)];
+  await due(h, (r) => { r.deadline = Date.now() - 1; });
+  const g = h.last(ws[0], 'state');
+  assert.ok(g.over && g.timedOut);
+  const loser = g.loser + 1; // id игрока, не успевшего сходить
+  assert.equal(g.money.prizes[g.loser], 0);
+  assert.equal(g.money.rake, $$(0.6));
+  assert.equal(h.money(loser).balance, $$(8), 'проигравший теряет ставку');
+  const total = [1, 2, 3].reduce((a, id) => a + h.money(id).balance + h.money(id).held, 0);
+  assert.equal(total, $$(30) - $$(0.6), 'всё, кроме комиссии владельца, осталось у игроков');
+});
+
+test('если банк временно недоступен, итог партии не теряется, а повторяется', async () => {
+  const h = harness(true);
+  h.give(1, 5); h.give(2, 5);
+  const a = await h.join(1, { seats: 2, stake: $$(1) });
+  await h.join(2);
+  const real = h.env.BANK.get;
+  let broken = true;
+  h.env.BANK.get = () => ({ fetch: (url, init) => (broken ? Promise.reject(new Error('банк недоступен')) : real().fetch(url, init)) });
+  const room = await h.room.load();
+  room.game.over = true; room.game.loser = 1; room.game.out = [0];
+  await h.room.commit(room);
+  assert.equal(h.last(a, 'state').money, undefined);
+  assert.equal(h.store.get('room').settleRetry, true);
+  assert.deepEqual(h.money(1), { balance: $$(4), held: $$(1) }, 'пока банк молчит, ставка остаётся замороженной');
+  broken = false;
+  await due(h, (r) => { r.retryAt = Date.now() - 1; });
+  assert.deepEqual(h.money(1), { balance: $$(5.9), held: 0 });
+  assert.equal(h.last(a, 'state').money.rake, $$(0.1));
 });

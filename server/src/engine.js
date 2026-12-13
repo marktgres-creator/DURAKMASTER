@@ -1,3 +1,4 @@
+import { validStake } from './money.js';
 // Дурак на 2–4 игрока: подкидной и переводной, колода 24/36/52. Чистая логика без сети.
 export const RANKS = '23456789TJQKA';
 export const SUITS = ['S', 'H', 'D', 'C'];
@@ -28,6 +29,7 @@ export function cleanOpts(o = {}) {
     deckSize: [24, 36, 52].includes(o.deckSize) ? o.deckSize : 36,
     transfer: o.transfer === true,
     public: o.public === true, // открытый стол виден в «Найти игру»
+    stake: validStake(o.stake) ? o.stake : 0, // ставка с каждого игрока в микро-долларах; 0 — игра без денег
   };
 }
 
@@ -254,4 +256,12 @@ export function viewFor(g, player) {
     actor: actor(g),
     transfer: transferCards(g, player),
   };
+}
+
+// Места по итогам партии, от победителя к проигравшему: сначала вышедшие из игры по порядку,
+// затем оставшиеся по числу карт (при выходе или таймауте партия обрывается), проигравший последний.
+export function finishOrder(g) {
+  const seats = g.hands.map((_, i) => i);
+  const rest = seats.filter((s) => !g.out.includes(s) && s !== g.loser).sort((a, b) => g.hands[a].length - g.hands[b].length || a - b);
+  return [...g.out, ...rest, ...(g.loser === null ? [] : [g.loser])];
 }
