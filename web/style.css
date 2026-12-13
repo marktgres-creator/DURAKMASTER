@@ -234,3 +234,49 @@ body { background: #1d4478; }
   89% { transform: translateY(-5px) rotate(-9deg); }
   100% { transform: translateY(0) rotate(-6deg); }
 }
+
+/* ---------- три возможности внизу, чат вверху, реакции по аватарке, маркер перевода ---------- */
+#tools { gap: 5px; }
+.perk { position: relative; flex: none; width: clamp(34px, 10.4vw, 40px); height: clamp(34px, 10.4vw, 40px); padding: 0; border: 0; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(#fff, #eef2f8); box-shadow: inset 0 0 0 1.5px #cdd7e6, 0 3px 0 #b3c0d4, 0 5px 9px #0a1c3644; }
+.perk svg { width: 70%; height: 70%; }
+.perk:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 0 0 1.5px #cdd7e6, 0 1px 0 #b3c0d4; }
+.perk .uses { position: absolute; top: -6px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #d4182c; color: #fff;
+  font: 700 11px/17px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px #f2f5fa; }
+.perk:disabled { opacity: .5; box-shadow: inset 0 0 0 1.5px #cdd7e6; }
+.perk:disabled .uses { background: #8794a8; }
+.perk.on { opacity: 1; background: linear-gradient(#fff4c2, #ffd84a); box-shadow: inset 0 0 0 2px #f0b414, 0 0 12px #ffd84acc; }
+.perk.on .uses { background: #34c759; }
+#tools.off .perk { opacity: .4; }
+
+.tool.top { position: absolute; z-index: 8; right: 12px; top: calc(14px + env(safe-area-inset-top)); width: 38px; height: 38px; color: #fff; background: #0a1c3688; box-shadow: inset 0 0 0 1.5px #ffffff30; }
+.tool.top svg { width: 24px; height: 24px; }
+.tool.top .badge { box-shadow: 0 0 0 2px #1d4478; }
+
+/* реакции открываются по нажатию на свою аватарку и остаются открытыми, чтобы можно было слать подряд */
+.avatar.me { pointer-events: auto; cursor: pointer; }
+#reactPanel { right: auto; left: 50%; width: min(300px, calc(100% - 20px)); transform: translateX(-50%); transform-origin: 50% 100%; animation: panelc .16s ease-out; }
+@keyframes panelc { from { opacity: 0; transform: translateX(-50%) scale(.88); } }
+
+/* выбор соперника для подглядывания */
+.avatar.pick { pointer-events: auto; cursor: pointer; animation: pick .9s ease-in-out infinite; }
+@keyframes pick { 50% { transform: scale(1.08); filter: drop-shadow(0 0 8px #ffd84a); } }
+
+/* пунктирный след карты: сюда можно перевести */
+.card.ghost { cursor: default; }
+.ghostface { position: absolute; inset: 0; border: 2.5px dashed #ffffffd0; border-radius: calc(var(--w) * .11); background: #ffffff1f; color: #fff; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 5px; font-size: calc(var(--w) * .17); font-weight: 700; letter-spacing: .02em; animation: ghostpulse 1.5s ease-in-out infinite; }
+.ghostface svg { width: 38%; }
+@keyframes ghostpulse { 50% { opacity: .5; } }
+.card.ghost.hot .ghostface { background: #ffd84a55; border-color: #ffd84a; animation: none; }
+
+/* подсветка ходов */
+.card.playable .face { box-shadow: 0 0 0 3px #ffd84a, 0 0 18px 4px #ffd84aaa; }
+.card.unplayable { filter: brightness(.7) saturate(.75); }
+
+/* подсмотренные карты соперника */
+.peek { position: absolute; z-index: 9; display: flex; padding: 8px 10px 8px calc(10px + var(--w) * .38); border-radius: 14px; background: #0a1c36e6; box-shadow: 0 8px 22px #0008, inset 0 0 0 1px #ffffff2a;
+  pointer-events: none; animation: peekin .25s ease-out; transition: opacity .4s; }
+.peek.out { opacity: 0; }
+.peek .card { position: relative; flex: none; margin-left: calc(var(--w) * -.38); transition: none; cursor: default; }
+@keyframes peekin { from { opacity: 0; transform: translateY(-8px); } }

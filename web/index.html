@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Durak Master</title>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
   <main id="board">
     <div id="safe"></div>
+    <button class="tool top" id="chatBtn" aria-label="Чат"><b class="badge" id="unread" hidden></b></button>
     <button class="exit" id="exitBtn" aria-label="Выйти"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></svg></button>
     <div id="deckCount"></div>
     <div id="cards"></div>
@@ -19,8 +20,9 @@
       <div id="actions"></div>
       <div class="spacer"></div>
       <div id="tools">
-        <button class="tool" id="reactBtn" aria-label="Реакции"></button>
-        <button class="tool" id="chatBtn" aria-label="Чат"><b class="badge" id="unread" hidden></b></button>
+        <button class="perk" id="perkUndo" aria-label="Отменить ход"></button>
+        <button class="perk" id="perkPeek" aria-label="Подглядеть карты соперника"></button>
+        <button class="perk" id="perkHint" aria-label="Подсветить ходы"></button>
       </div>
     </div>
     <div id="avatars"></div>
@@ -33,7 +35,7 @@
   </section>
   <section id="screen"></section>
   <script src="config.js"></script>
-  <script src="stickers.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="stickers.js?v=8"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>
