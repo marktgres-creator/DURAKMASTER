@@ -30,7 +30,10 @@ async function api(request, env, url) {
   const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
   const u = { id: user.id, name: user.name, photo: user.photo || '' };
   switch (path) {
-    case 'me': return rpc(env, { op: 'me', user: u });
+    case 'me': {
+      const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: u }) });
+      return json({ ...(await res.json()), admin: String(user.id) === String(env.ADMIN_ID) }, res.status);
+    }
     case 'adult': return rpc(env, { op: 'adult', user: u });
     case 'history': return rpc(env, { op: 'history', user: u });
     case 'deposit': return rpc(env, { op: 'deposit', user: u, provider: String(body.provider), amount: money(body.amount) });

@@ -24,7 +24,7 @@ const me = tg.initDataUnsafe?.user || {};
 const urlRoom = new URLSearchParams(location.search).get('room') || '';
 let roomId = tg.initDataUnsafe?.start_param || (/^[A-Za-z0-9_-]{6,32}$/.test(urlRoom) ? urlRoom : null);
 let createOpts = null; // правила, с которыми создаём новое лобби
-const form = { seats: 2, deckSize: 36, transfer: false, public: true };
+const form = { seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 }; // stake — в долларах
 const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
 let socket;
 let state;
@@ -76,6 +76,7 @@ function connect() {
     if (msg.type === 'kicked') return onKicked(msg.reason);
     if (msg.type === 'peek') return showPeek(msg.seat, msg.cards, msg.ms);
     if (msg.type === 'toast') return flash(msg.text);
+    if (msg.type === 'profile') return showProfileCard(msg);
     createOpts = null;
     prev = state;
     state = msg.type === 'lobby' ? lobbyState(msg) : msg;
@@ -329,14 +330,21 @@ function setScreen(html) {
 }
 
 function showMessage(text, withMenu = false) {
-  setScreen(`${SCREEN_HEAD}<div class="err">${esc(text)}</div>${withMenu ? '<button class="big" id="toMenu">В меню</button>' : ''}`);
+  const wallet2 = withMenu && /средств|18 лет/.test(text);
+  setScreen(`<div class="head"><h2>Durak Master</h2></div><div class="panel"><p class="note center">${esc(text)}</p></div>${wallet2 ? '<button class="big" id="toWallet">Кошелёк</button>' : ''}${withMenu ? `<button class="big ${wallet2 ? 'ghost' : ''}" id="toMenu">В меню</button>` : ''}`);
   if (withMenu) $('toMenu').onclick = () => { roomId = null; showMenu(); };
+  if (wallet2) $('toWallet').onclick = () => { roomId = null; showWallet(); };
 }
 
-function profileHTML() {
-  const p = { name: me.first_name || 'Игрок', photo: me.photo_url };
-  return `<div class="panel"><div class="me-row">${photoOf(p)}<div><b>${esc(p.name)}</b><span>Бесплатная игра без ставок</span></div></div></div>`;
-}
+// Иконки меню
+const IC = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  find: IC('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/>'),
+  plus: IC('<path d="M12 5v14M5 12h14"/>'),
+  wallet: IC('<path d="M5 7V6a2 2 0 0 1 2-2h10v3"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="16.5" cy="13.5" r="1.4" fill="currentColor"/>'),
+  stats: IC('<path d="M6 20v-7M12 20V5M18 20v-10"/>'),
+  admin: IC('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/>'),
+};
 
 // Логотип: веер из трёх карт.
 const LOGO = `<svg class="logo" viewBox="0 0 170 108" aria-hidden="true">
@@ -346,10 +354,42 @@ const LOGO = `<svg class="logo" viewBox="0 0 170 108" aria-hidden="true">
 </svg>`;
 
 function showMenu() {
-  setScreen(`<div class="hero">${LOGO}<h1>Durak Master<small>Дурак онлайн с друзьями</small></h1></div>${profileHTML()}
-    <button class="big" id="find">Найти игру</button><button class="big ghost" id="create">Создать игру</button><div class="err"></div>`);
+  clearInterval(findTimer);
+  const name = me.first_name || 'Игрок';
+  setScreen(`<div class="topbar"><div class="who">${photoOf({ name, photo: me.photo_url })}<div><b>${esc(name)}</b><span>Бесплатные и платные столы</span></div></div>
+      <button class="balchip" id="bal" aria-label="Баланс"><i></i><span data-balance>— $</span></button></div>
+    <div class="hero">${LOGO}<h1>Durak Master<small>Дурак онлайн</small></h1></div>
+    <button class="big cta" id="find">${ICON.find}<span>Найти игру</span></button><button class="big cta ghost" id="create">${ICON.plus}<span>Создать игру</span></button>
+    <div class="tiles" id="tiles"><button class="tile" id="wal">${ICON.wallet}<span>Кошелёк</span></button><button class="tile" id="stats">${ICON.stats}<span>Моя статистика</span></button></div><div class="err"></div>`);
   $('find').onclick = showFind;
   $('create').onclick = showSettings;
+  $('bal').onclick = $('wal').onclick = () => showWallet();
+  $('stats').onclick = async () => {
+    if (!wallet) await loadWallet();
+    if (!wallet) return void (document.querySelector('#screen .err').textContent = 'Статистика пока недоступна');
+    const st = wallet.stats;
+    showProfileCard({ name, photo: me.photo_url, games: st.games, wins: st.wins, losses: st.losses, draws: st.draws, best: st.best, winRate: st.games ? Math.round((st.wins / st.games) * 100) : 0, since: null });
+  };
+  loadWallet().then(() => {
+    if (wallet?.admin && $('tiles') && !$('adm')) {
+      $('tiles').insertAdjacentHTML('beforeend', `<button class="tile" id="adm">${ICON.admin}<span>Админка</span></button>`);
+      $('adm').onclick = () => showAdmin();
+    }
+  });
+}
+
+// Карточка игрока: статистика (свои данные из меню и данные соперника за столом).
+function showProfileCard(p) {
+  $('pm')?.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'pm';
+  wrap.className = 'modal';
+  const since = p.since ? new Date(p.since).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) : '';
+  wrap.innerHTML = `<div class="card"><button class="x" aria-label="Закрыть">×</button><div class="bigpic">${photoOf(p)}</div><h2>${esc(p.name || 'Игрок')}</h2>${since ? `<div class="muted">в игре с ${since}</div>` : ''}
+    <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>побед</span></div></div>
+    <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b></div></div>`;
+  document.body.append(wrap);
+  wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('.x')) wrap.remove(); };
 }
 
 function create(opts) {
@@ -409,66 +449,119 @@ function seg(key, items) {
   return `<div class="seg" data-key="${key}">${items.map(([v, t, off]) => `<button data-v="${v}" class="${form[key] === v ? 'on' : ''}" ${off ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
 }
 
-function showSettings() {
-  setScreen(`${SCREEN_HEAD}
+// Что получит каждое место при выбранной ставке: тот же расчёт, что у сервера.
+function prizePreview() {
+  const cfg = wallet?.cfg;
+  if (!cfg || !form.stake) return '<p class="note">Игра без денег: просто сыграть.</p>';
+  const stake = Math.round(form.stake * 1e6);
+  const pot = stake * form.seats;
+  const pct = cfg.payouts[form.seats];
+  const prizes = pct.map((x) => Math.floor((pot * x) / 100)).reverse(); // от победителя
+  const rake = pot - prizes.reduce((a, b) => a + b, 0);
+  return `<div class="calc"><div class="sum"><span>Банк</span><b>${money(pot)} $</b></div>${prizes.map((a, i) => `<div><span>${i === 0 ? 'Победитель' : i === prizes.length - 1 ? 'Дурак' : `${i + 1} место`}</span><b>${money(a)} $</b></div>`).join('')}<div><span>Комиссия сервиса</span><b>${money(rake)} $</b></div></div>`;
+}
+
+async function showSettings() {
+  await loadWallet();
+  const c = wallet?.cfg;
+  const stakes = c ? [0, ...[0.25, 0.5, 1, 2, 5, 10].filter((v) => v * 1e6 >= c.minStake && v * 1e6 <= c.maxStake)] : [0];
+  if (!stakes.includes(form.stake) && form.stake !== 0 && !(c && form.stake * 1e6 >= c.minStake)) form.stake = 0;
+  setScreen(`<div class="head"><h2>Новая игра</h2></div>
     <div class="panel"><h3>Игроков</h3>${seg('seats', [[2, '2'], [3, '3'], [4, '4']])}
       <h3>Колода</h3>${seg('deckSize', [[24, '24 карты'], [36, '36 карт'], [52, '52 карты']])}
       <h3>Вид игры</h3>${seg('transfer', [[false, 'Подкидной'], [true, 'Переводной']])}
-      <h3>Стол</h3>${seg('public', [[true, 'Открытый'], [false, 'По приглашению']])}
-      <h3>Честность</h3>${seg('fair', [[true, 'Честная'], [false, 'Шулерская · скоро', true]])}</div>
+      <h3>Стол</h3>${seg('public', [[true, 'Открытый'], [false, 'По приглашению']])}</div>
+    <div class="panel"><h3>Ставка с каждого игрока</h3>${seg('stake', stakes.map((v) => [v, v ? `${v} $` : 'Бесплатно']))}
+      ${c ? `<input class="field" id="own" inputmode="decimal" autocomplete="off" placeholder="Своя ставка, от ${money(c.minStake)} $" value="${stakes.includes(form.stake) ? '' : form.stake || ''}">` : '<p class="note">Платные столы сейчас недоступны.</p>'}
+      ${prizePreview()}${c && form.stake ? `<p class="note">Ваш баланс: ${money(wallet.balance)} $. Все игроки платят одинаковую ставку, ничья возвращает ставки.</p>` : ''}</div>
     <button class="big" id="go">Создать стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   screenEl.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = () => {
       const key = b.parentElement.dataset.key;
-      if (key === 'fair') return;
       form[key] = ['transfer', 'public'].includes(key) ? b.dataset.v === 'true' : Number(b.dataset.v);
       showSettings();
     };
   });
+  if ($('own')) {
+    $('own').onchange = () => {
+      const v = Number(String($('own').value).replace(',', '.'));
+      form.stake = Number.isFinite(v) && v * 1e6 >= c.minStake && v * 1e6 <= c.maxStake ? Math.round(v * 100) / 100 : 0;
+      showSettings();
+    };
+  }
   $('back').onclick = showMenu;
-  $('go').onclick = () => create({ ...form });
+  $('go').onclick = () => startCreate();
 }
 
-// Найти игру: список открытых столов и «Быстрая игра» — войти за первый стол или создать свой и ждать соперника.
+// Перед платным столом проверяем возраст и баланс, чтобы не отправлять игрока в заведомую ошибку.
+function startCreate() {
+  const err = (t) => { document.querySelector('#screen .err').textContent = t; };
+  if (form.stake > 0) {
+    if (!wallet?.adult) return showAgeGate(showSettings);
+    if (wallet.balance < Math.round(form.stake * 1e6)) return err(`Не хватает денег на ставку: на балансе ${money(wallet.balance)} $. Пополните кошелёк.`);
+  }
+  create({ ...form, stake: Math.round(form.stake * 1e6) });
+}
+
+// Найти игру: список открытых столов с фильтром по ставке и «Быстрая игра».
 async function fetchTables() {
   const res = await fetch(`${window.CONFIG.SERVER_URL}/match/list`, { cache: 'no-store' });
   if (!res.ok) throw new Error('list');
   return res.json();
 }
 
+const stakeLabel = (st) => (st ? `${money(st)} $` : 'Бесплатно');
+let findFilter = 'free'; // free | paid | all
+const passes = (t) => findFilter === 'all' || (findFilter === 'free' ? !t.opts.stake : !!t.opts.stake);
+
 function tableRow(t) {
-  return `<div class="slot"><div class="ph">${esc((t.host || '?')[0])}</div><b>${esc(t.host)}<span class="sub">${modeLabel(t.opts)} · ${t.opts.deckSize} карт</span></b><span class="fill">${t.players}/${t.opts.seats}</span><button class="mini add" data-join="${esc(t.id)}">Играть</button></div>`;
+  return `<div class="li table"><div class="ph">${esc((t.host || '?')[0])}</div><div><b>${esc(t.host)}</b><span>${modeLabel(t.opts)} · ${t.opts.deckSize} карт · ${t.players}/${t.opts.seats}</span></div><span class="stake ${t.opts.stake ? 'paid' : ''}">${stakeLabel(t.opts.stake)}</span><button class="mini add" data-join="${esc(t.id)}" data-stake="${t.opts.stake || 0}">Играть</button></div>`;
+}
+
+// Войти за стол; если он платный, сначала проверяем возраст и деньги.
+async function joinTable(id, stake) {
+  if (stake > 0) {
+    if (!wallet) await loadWallet();
+    if (!wallet?.adult) return showAgeGate(() => joinTable(id, stake));
+    if (wallet.balance < stake) return showMessage(`Недостаточно средств: ставка ${money(stake)} $, на балансе ${money(wallet.balance)} $`, true);
+  }
+  join(id);
 }
 
 let findTimer;
 async function showFind() {
   clearInterval(findTimer);
-  setScreen(`${SCREEN_HEAD}<div class="panel"><h3>Открытые столы</h3><div class="slots" id="tables"><div class="err">Ищем столы…</div></div></div>
+  loadWallet();
+  setScreen(`<div class="head"><h2>Найти игру</h2></div>
+    <div class="tabs flt">${[['free', 'Бесплатные'], ['paid', 'На деньги'], ['all', 'Все']].map(([k, t]) => `<button data-f="${k}" class="${k === findFilter ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="panel"><h3>Открытые столы</h3><div id="tables"><div class="muted pad">Ищем столы…</div></div></div>
     <button class="big" id="quick">Быстрая игра</button><button class="big ghost" id="create">Создать свой стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   screenEl.dataset.view = 'find';
   $('back').onclick = () => { clearInterval(findTimer); showMenu(); };
   $('create').onclick = () => { clearInterval(findTimer); showSettings(); };
+  document.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { findFilter = b.dataset.f; showFind(); }; });
+  // быстрая игра: первый подходящий стол по выбранному фильтру; если нет — свой открытый стол на двоих (бесплатный)
   $('quick').onclick = async () => {
     clearInterval(findTimer);
     try {
-      const [first] = await fetchTables();
-      if (first) return join(first.id);
+      const first = (await fetchTables()).find(passes);
+      if (first) return joinTable(first.id, first.opts.stake || 0);
     } catch { /* список недоступен — создадим свой стол */ }
-    create({ seats: 2, deckSize: 36, transfer: false, public: true });
+    create({ seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 });
   };
   const load = async () => {
     if (screenEl.dataset.view !== 'find') return clearInterval(findTimer);
     let html;
     try {
-      const list = await fetchTables();
-      html = list.length ? list.map(tableRow).join('') : '<div class="slot empty">Открытых столов пока нет. Создайте свой или нажмите «Быстрая игра».</div>';
+      const list = (await fetchTables()).filter(passes);
+      html = list.length ? list.map(tableRow).join('') : '<div class="muted pad center">Подходящих столов пока нет. Создайте свой или нажмите «Быстрая игра».</div>';
     } catch {
       html = '<div class="err">Не удалось загрузить список</div>';
     }
     const box = $('tables');
     if (!box || screenEl.dataset.view !== 'find') return;
     box.innerHTML = html;
-    box.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => { clearInterval(findTimer); join(b.dataset.join); }; });
+    box.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => { clearInterval(findTimer); joinTable(b.dataset.join, Number(b.dataset.stake)); }; });
   };
   load();
   findTimer = setInterval(load, 4000);
@@ -791,8 +884,9 @@ const EMPTY_SEAT = '<div class="pic"><div class="void"><span>+</span></div></div
 function avatar(el, p, o) {
   const ring = o.active ? `<rect class="ring" x="2" y="2" width="60" height="60" rx="16" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${100 * (1 - o.ms / o.total)}" style="animation:ringcolor ${o.total}ms linear -${o.total - o.ms}ms forwards"/>` : '';
   const badge = o.defending ? ICON_SHIELD : o.ready ? ICON_TICK : '';
+  const net = o.net == null ? '' : `<i class="net ${o.net > 0 ? 'plus' : o.net < 0 ? 'minus' : ''}">${o.net > 0 ? '+' : o.net < 0 ? '−' : '±'}${money(Math.abs(o.net))}</i>`;
   const crown = o.crown ? `<div class="crown${o.drop ? ' drop' : ''}">${CROWN}</div>` : '';
-  el.innerHTML = `<div class="pic">${photoOf(p)}${o.count == null ? '' : `<b class="cnt">${o.count}</b>`}${badge}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div>${crown}</div>`;
+  el.innerHTML = `<div class="pic">${photoOf(p)}${o.count == null ? '' : `<b class="cnt">${o.count}</b>`}${badge}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div>${net}${crown}</div>`;
   const c = el.querySelector('.ring');
   if (c) {
     c.getBoundingClientRect();
@@ -839,7 +933,7 @@ function renderAvatars() {
       continue;
     }
     const picking = peekPick && seat !== state.you && !p.gone;
-    el.onclick = seat === state.you ? toggleReact : picking ? () => { peekPick = false; send({ type: 'perk', name: 'peek', seat }); render(); } : null;
+    el.onclick = seat === state.you ? toggleReact : picking ? () => { peekPick = false; send({ type: 'perk', name: 'peek', seat }); render(); } : () => send({ type: 'profile', seat });
     el.className = `avatar ${seat === state.you ? 'me' : 'opp'}${p.gone ? ' gone' : ''}${picking ? ' pick' : ''}`;
     avatar(el, p, {
       active: state.actor === seat,
@@ -850,6 +944,7 @@ function renderAvatars() {
       ready: state.over && !!state.ready[seat],
       crown: state.over && state.loser === seat,
       drop,
+      net: state.over && state.money?.stake ? state.money.prizes[seat] - state.money.stake : null,
     });
   }
   if (state.over) crownRound = state.round;
@@ -861,11 +956,11 @@ function renderHint() {
   const el = $('hint');
   let html = '';
   if (s.lobby) {
-    html = `<b>Игроки: ${s.players.length} из ${s.n}</b><span>${modeLabel(s.opts)} · ${s.opts.deckSize} карт · ${s.opts.public ? 'открытый стол' : 'по приглашению'}</span>`;
+    html = `<b>Игроки: ${s.players.length} из ${s.n}</b><span>${modeLabel(s.opts)} · ${s.opts.deckSize} карт · ${s.opts.public ? 'открытый стол' : 'по приглашению'}</span>${s.opts.stake ? `<span class="stakeline">Ставка ${money(s.opts.stake)} $ · банк ${money(s.opts.stake * s.n)} $</span>` : ''}`;
   } else if (s.over && s.readyLeft) {
     const gone = s.players[s.you]?.gone;
     html = gone ? '<b>Вы вылетели со стола</b><span>Загляните в меню и найдите новую игру</span>'
-      : `<b>${s.ready[s.you] ? 'Ждём остальных' : 'Играем ещё?'}</b><div class="count" id="count"></div><span>Кто не нажмёт «Играть», вылетает из-за стола</span>`;
+      : `<b>${s.ready[s.you] ? 'Ждём остальных' : 'Играем ещё?'}</b><div class="count" id="count"></div><span>Кто не нажмёт «Играть», вылетает из-за стола</span>${s.opts.stake ? `<span class="stakeline">Новая ставка ${money(s.opts.stake)} $${s.money ? ` · комиссия сервиса в этой партии ${money(s.money.rake)} $` : ''}</span>` : ''}`;
   }
   el.hidden = !html;
   el.innerHTML = html;
