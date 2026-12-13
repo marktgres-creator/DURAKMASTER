@@ -4,6 +4,7 @@ compatibility_date = "2026-01-01"
 
 [vars]
 APP_URL = "https://marktgres-creator.github.io/DURAKMASTER/" # куда ведёт кнопка в боте
+ADMIN_ID = "972309597" # Telegram-id владельца: доступ в админку (проверяется по подписанным данным Telegram)
 
 [[durable_objects.bindings]]
 name = "ROOMS"
@@ -13,6 +14,10 @@ class_name = "Room"
 name = "MATCH"
 class_name = "Matchmaker"
 
+[[durable_objects.bindings]]
+name = "BANK"
+class_name = "Bank"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
@@ -20,3 +25,7 @@ new_sqlite_classes = ["Room"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Matchmaker"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Bank"]

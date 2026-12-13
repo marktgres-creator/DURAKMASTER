@@ -1,12 +1,77 @@
 export { Room } from './room.js';
 export { Matchmaker } from './match.js';
+export { Bank } from './bank.js';
 import { handleUpdate } from './bot.js';
+import { verifyInitData } from './auth.js';
+import { MICRO } from './money.js';
 
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET', 'access-control-allow-headers': '*' };
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-init-data' };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+const bank = (env) => env.BANK.get(env.BANK.idFromName('main'));
+
+async function rpc(env, body) {
+  const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify(body) });
+  return json(await res.json(), res.status);
+}
+
+// Сумма от клиента приходит в долларах; переводим в микро-доллары и отсекаем мусор.
+const money = (x) => {
+  const n = Math.round(Number(x) * MICRO);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+// Все запросы кошелька подписаны initData из Telegram; владелец определяется по ADMIN_ID, а не по словам клиента.
+async function api(request, env, url) {
+  if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
+  if (!env.BANK) return json({ error: 'Кошелёк недоступен' }, 503);
+  const user = await verifyInitData(request.headers.get('x-init-data'), env.BOT_TOKEN);
+  if (!user) return json({ error: 'Откройте игру через Telegram' }, 401);
+  const path = url.pathname.slice('/api/'.length);
+  const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+  const u = { id: user.id, name: user.name, photo: user.photo || '' };
+  switch (path) {
+    case 'me': return rpc(env, { op: 'me', user: u });
+    case 'adult': return rpc(env, { op: 'adult', user: u });
+    case 'history': return rpc(env, { op: 'history', user: u });
+    case 'deposit': return rpc(env, { op: 'deposit', user: u, provider: String(body.provider), amount: money(body.amount) });
+    case 'deposit/check': return rpc(env, { op: 'depositCheck', user: u, id: String(body.id) });
+    case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount) });
+    default: break;
+  }
+  if (path.startsWith('admin/')) {
+    if (String(user.id) !== String(env.ADMIN_ID)) return json({ error: 'Нет доступа' }, 403);
+    const a = { admin: true };
+    switch (path) {
+      case 'admin/summary': return rpc(env, { op: 'a.summary', ...a });
+      case 'admin/users': return rpc(env, { op: 'a.users', ...a, q: String(body.q || ''), limit: body.limit });
+      case 'admin/user': return rpc(env, { op: 'a.user', ...a, id: Number(body.id) });
+      case 'admin/withdrawals': return rpc(env, { op: 'a.withdrawals', ...a, status: body.status ? String(body.status) : '' });
+      case 'admin/withdrawal': return rpc(env, { op: 'a.withdrawal', ...a, id: String(body.id), action: String(body.action) });
+      case 'admin/settings': return rpc(env, { op: 'a.settings', ...a, patch: body.patch });
+      case 'admin/ban': return rpc(env, { op: 'a.ban', ...a, id: Number(body.id), banned: !!body.banned });
+      case 'admin/probe': return rpc(env, { op: 'a.probe', ...a, provider: String(body.provider) });
+      case 'admin/plog': return rpc(env, { op: 'a.plog', ...a });
+      case 'admin/credit': return rpc(env, { op: 'a.credit', ...a, id: String(body.id) });
+      default: break;
+    }
+  }
+  return json({ error: 'Не найдено' }, 404);
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) return api(request, env, url);
+    // Уведомления кошельков: только повод проверить счёт через API, поэтому подделка webhook ничего не зачисляет.
+    const hook = url.pathname.match(/^\/pay\/(cryptobot|xrocket)$/);
+    if (hook && request.method === 'POST' && env.BANK) {
+      const sig = request.headers.get(hook[1] === 'cryptobot' ? 'crypto-pay-api-signature' : 'rocket-pay-signature') || '';
+      await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'webhook', provider: hook[1], raw: (await request.text()).slice(0, 20_000), sig }) });
+      return new Response('ok');
+    }
+    if (url.pathname === '/pay/mock' && request.method === 'POST' && env.PAY_MOCK === '1' && env.BANK) {
+      return rpc(env, { op: 'mockPay', ...(await request.json().catch(() => ({}))) });
+    }
     if (url.pathname === '/match/list') {
       if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
       const res = await env.MATCH.get(env.MATCH.idFromName('main')).fetch('https://match/list');

@@ -8,6 +8,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 } # тесты банка используют node:sqlite
       - run: npm test
       - uses: cloudflare/wrangler-action@v3
         with:
@@ -17,6 +19,19 @@ jobs:
           secrets: BOT_TOKEN
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      - name: Wallet secrets (CryptoBot, xRocket)
+        working-directory: server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CRYPTOBOT_TOKEN: ${{ secrets.CRYPTOBOT_TOKEN }}
+          XROCKET_TOKEN: ${{ secrets.XROCKET_TOKEN }}
+        run: |
+          # токены кошельков кладём в секреты Worker только если они заданы в GitHub; в коде и логах их нет
+          for name in CRYPTOBOT_TOKEN XROCKET_TOKEN; do
+            value="${!name}"
+            if [ -n "$value" ]; then printf '%s' "$value" | npx --yes wrangler@3 secret put "$name"; else echo "$name не задан, пропускаем"; fi
+          done
       - name: Register Telegram webhook and commands
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
