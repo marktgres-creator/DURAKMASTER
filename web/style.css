@@ -409,3 +409,13 @@ body { background: #1d4478; }
 .avatar .net.plus { background: #1f9d55; } .avatar .net.minus { background: #c0392b; }
 @keyframes pop2 { from { opacity: 0; transform: translateX(-50%) scale(.4); } }
 #hint .stakeline { color: #ffd84a; font-weight: 700; opacity: 1; }
+
+/* центрируем содержимое экрана, но при нехватке места даём прокрутку без обрезания верха */
+#screen > :first-child { margin-top: 0; }
+#screen > :last-child { margin-bottom: 0; }
+#screen { justify-content: center; }
+#screen { justify-content: safe center; }
+.seg[data-key=stake] { display: grid; grid-template-columns: repeat(4, 1fr); }
+.seg[data-key=stake] button:first-child { grid-column: span 2; }
+.calc .pot { font-size: 15px; font-weight: 800; }
+.calc .pot span { color: #fff; }

@@ -62,7 +62,15 @@ async function adminUser(id) {
     <span>Оборот</span><b>${aUsd(u.turnover)} $</b><span>Итог игр</span><b>${u.net >= 0 ? '+' : '−'}${aUsd(Math.abs(u.net))} $</b><span>Партий / побед</span><b>${u.games} / ${u.wins}</b><span>18+</span><b>${u.adult ? 'да' : 'нет'}</b></div>
     <button class="big ${u.banned ? '' : 'ghost'}" id="ban">${u.banned ? 'Разблокировать' : 'Заблокировать'}</button></div>
     <div class="panel"><h3>Операции</h3>${d.tx.map((t) => `<div class="li"><div><b>${KIND[t.kind] || t.kind}</b><span>${when(t.ts)}</span></div><em class="${t.amount >= 0 ? 'plus' : 'minus'}">${t.amount >= 0 ? '+' : '−'}${aUsd(Math.abs(t.amount))}</em></div>`).join('') || '<div class="muted pad">Нет</div>'}</div>
+    <div class="panel"><h3>Пополнения</h3>${d.deposits.map((x) => `<div class="li"><div><b>${aUsd(x.amount)} $ · ${PROVIDER_NAMES[x.provider]}</b><span>${when(x.ts)} · ${STATUS[x.status] || x.status}</span></div>${x.status === 'pending' || x.status === 'expired' ? `<button class="mini add" data-credit="${esc(x.id)}">Зачислить</button>` : ''}</div>`).join('') || '<div class="muted pad">Нет</div>'}<p class="note">«Зачислить» вручную добавляет сумму за вычетом комиссии, если вы убедились в кошельке, что платёж пришёл, а сервер статус не увидел.</p></div>
     <button class="big ghost" id="ub">К списку</button>`;
+  document.querySelectorAll('[data-credit]').forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm('Вы проверили в кошельке, что этот платёж действительно пришёл?')) return;
+      await api('admin/credit', { id: b.dataset.credit });
+      adminUser(id);
+    };
+  });
   $('ub').onclick = () => adminUsers();
   $('ban').onclick = async () => { await api('admin/ban', { id, banned: !u.banned }); adminUser(id); };
 }

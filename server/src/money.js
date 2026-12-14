@@ -1,6 +1,7 @@
 // Деньги считаем целыми «микро-долларами» (1 USDT = 1 000 000), чтобы не терять копейки на дробных числах.
 export const MICRO = 1_000_000;
 export const toMicros = (usd) => Math.round(Number(usd) * MICRO);
+export const CENT = 10_000; // все суммы в системе кратны центу, чтобы на экране копейки не расходились
 export const fmt = (m) => (m / MICRO).toFixed(2);
 
 // Настройки по умолчанию; владелец меняет их в админке без деплоя (хранятся в базе, поверх этих значений).
@@ -20,7 +21,8 @@ export const DEFAULTS = {
   maintenance: false, // true — платные столы временно закрыты
 };
 
-export const calcFee = (amount, { feePct = 0, feeFixed = 0 }) => Math.round((amount * feePct) / 100) + feeFixed;
+// Комиссия сервиса округляется вверх до цента.
+export const calcFee = (amount, { feePct = 0, feeFixed = 0 }) => Math.ceil(((amount * feePct) / 100 + feeFixed) / CENT - 1e-9) * CENT;
 
 export function validStake(s, cfg = DEFAULTS) {
   return s === 0 || (Number.isInteger(s) && s >= cfg.minStake && s <= cfg.maxStake && s % 10_000 === 0);
@@ -30,7 +32,7 @@ export function validStake(s, cfg = DEFAULTS) {
 export function splitPot(pot, n, payouts = DEFAULTS.payouts) {
   const pct = payouts[n];
   if (!pct || pct.length !== n) throw new Error(`Нет таблицы выплат на ${n} игроков`);
-  const prizes = pct.map((p) => Math.floor((pot * p) / 100));
+  const prizes = pct.map((p) => Math.floor((pot * p) / 100 / CENT) * CENT); // призы кратны центу, остаток уходит владельцу
   return { prizes, rake: pot - prizes.reduce((a, b) => a + b, 0) };
 }
 

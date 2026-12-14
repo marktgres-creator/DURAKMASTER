@@ -1,8 +1,8 @@
 // Кошелёк: баланс, пополнение, вывод, история. Все запросы подписаны данными Telegram (initData).
 // Подключается до app.js; здесь только функции, которые вызываются позже, когда app.js уже загружен.
-const money = (m) => (m / 1e6).toFixed(2);
+const money = (m) => (Math.round(m / 10000) / 100).toFixed(2);
 const toMicros = (x) => Math.round(Number(String(x).replace(',', '.')) * 1e6);
-const feeOf = (amount, c) => Math.round((amount * c.feePct) / 100) + c.feeFixed;
+const feeOf = (amount, c) => Math.ceil(((amount * c.feePct) / 100 + c.feeFixed) / 10000 - 1e-9) * 10000; // как на сервере: вверх до цента
 const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket' };
 let wallet = null; // последний ответ /api/me
 
@@ -123,7 +123,7 @@ async function showDeposit() {
     hint: 'Оплата проходит в выбранном кошельке в USDT. Сервис удерживает указанную комиссию; зачисление происходит автоматически после подтверждения платежа кошельком.',
     onSubmit: async (provider, amount) => {
       const d = await api('deposit', { provider, amount: amount / 1e6 });
-      openPay(d.url);
+      try { openPay(d.url); } catch { /* ссылку можно открыть кнопкой на следующем экране */ }
       waitDeposit(d);
     },
   });

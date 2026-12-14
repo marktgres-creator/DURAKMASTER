@@ -301,7 +301,7 @@ export class Bank {
 
   creditDeposit(id) {
     return this.tx(() => {
-      const d = this.one("SELECT * FROM deposits WHERE id = ? AND status = 'pending'", id);
+      const d = this.one("SELECT * FROM deposits WHERE id = ? AND status IN ('pending', 'expired')", id);
       if (!d) return false;
       const credit = d.amount - d.fee;
       this.run("UPDATE deposits SET status = 'paid' WHERE id = ?", id);

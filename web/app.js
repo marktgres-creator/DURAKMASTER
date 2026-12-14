@@ -456,9 +456,9 @@ function prizePreview() {
   const stake = Math.round(form.stake * 1e6);
   const pot = stake * form.seats;
   const pct = cfg.payouts[form.seats];
-  const prizes = pct.map((x) => Math.floor((pot * x) / 100)).reverse(); // от победителя
+  const prizes = pct.map((x) => Math.floor((pot * x) / 100 / 10000) * 10000).reverse(); // от победителя, кратно центу, как на сервере
   const rake = pot - prizes.reduce((a, b) => a + b, 0);
-  return `<div class="calc"><div class="sum"><span>Банк</span><b>${money(pot)} $</b></div>${prizes.map((a, i) => `<div><span>${i === 0 ? 'Победитель' : i === prizes.length - 1 ? 'Дурак' : `${i + 1} место`}</span><b>${money(a)} $</b></div>`).join('')}<div><span>Комиссия сервиса</span><b>${money(rake)} $</b></div></div>`;
+  return `<div class="calc"><div class="pot"><span>Банк</span><b>${money(pot)} $</b></div>${prizes.map((a, i) => `<div><span>${i === 0 ? 'Победитель' : i === prizes.length - 1 ? 'Дурак' : `${i + 1} место`}</span><b>${money(a)} $</b></div>`).join('')}<div><span>Комиссия сервиса</span><b>${money(rake)} $</b></div></div>`;
 }
 
 async function showSettings() {

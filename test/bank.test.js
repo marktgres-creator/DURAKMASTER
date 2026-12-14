@@ -32,8 +32,10 @@ test('деление банка: таблицы владельца и копей
   assert.deepEqual(splitPot($(2), 2), { prizes: [0, $(1.9)], rake: $(0.1) });
   assert.deepEqual(splitPot($(3), 3), { prizes: [0, $(0.9), $(1.8)], rake: $(0.3) });
   assert.deepEqual(splitPot($(4), 4), { prizes: [0, $(0.8), $(1.2), $(1.6)], rake: $(0.4) });
-  const odd = splitPot(3, 3);
-  assert.equal(odd.prizes.reduce((a, b) => a + b, 0) + odd.rake, 3, 'банк делится без потерь и без создания денег');
+  const odd = splitPot($(0.75), 3); // 30% от 0.75 — это 0.225: призы кратны центу, 0.005 уходит владельцу
+  assert.deepEqual(odd, { prizes: [0, $(0.22), $(0.45)], rake: $(0.08) });
+  assert.equal(odd.prizes.reduce((a, b) => a + b, 0) + odd.rake, $(0.75), 'банк делится без потерь и без создания денег');
+  assert.equal(calcFee($(3), { feePct: 1.5, feeFixed: $(0.2) }), $(0.25), 'комиссия 0.245 округляется вверх до цента');
   assert.ok(validStake(0) && validStake($(0.25)) && validStake($(10)));
   assert.ok(!validStake($(0.2)) && !validStake($(0.251)) && !validStake($(501)) && !validStake(-1) && !validStake(1.5));
   assert.ok(validPayouts(DEFAULTS.payouts));
@@ -146,7 +148,7 @@ test('вывод: комиссия, списание, выплата, прибы
   const n = await rpc('withdraw', { user: U(1), provider: 'cryptobot', amount: $(5) });
   assert.equal(n.status, 'processing');
   assert.match(n.note, /исход неизвестен/);
-  assert.equal(bal(bank, 1).balance, $(100 - 10 - 0.35 - 5 - 0.275), 'при неизвестном исходе деньги остаются списанными, пока владелец не разберётся');
+  assert.equal(bal(bank, 1).balance, $(100 - 10 - 0.35 - 5 - 0.28), 'при неизвестном исходе деньги остаются списанными, пока владелец не разберётся');
   await rpc('mockPay', { fail: '' });
   assert.equal((await rpc('a.withdrawal', { id: n.id, action: 'retry', admin: true })).status, 'done');
 
