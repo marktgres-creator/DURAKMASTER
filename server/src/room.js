@@ -1,4 +1,4 @@
-import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards } from './engine.js';
+import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards, finishOrder } from './engine.js';
 import { verifyInitData } from './auth.js';
 
 export const TURN_MS = 30000;
@@ -20,6 +20,7 @@ export class Room {
     this.env = env;
     this.last = new Map(); // когда игрок в последний раз писал в чат / слал реакцию
     this.roomId = null; // имя комнаты из адреса; нужно для списка открытых столов
+    this.queue = Promise.resolve(); // сообщения комнаты обрабатываем строго по очереди: между проверкой и записью бывают обращения к банку
   }
 
   async fetch(request) {
@@ -37,6 +38,7 @@ export class Room {
     room.round ||= 0;
     room.perks ||= {}; // id игрока -> сколько осталось возможностей в этой партии
     room.snaps ||= []; // состояния партии перед бросками карт, для отмены хода
+    room.releases ||= []; // снятия заморозок ставок, которые не удались сразу
     return room;
   }
 
@@ -50,7 +52,7 @@ export class Room {
 
   // У Durable Object один будильник: ставим его на ближайшее событие (ход, согласие на новую партию, возвращение).
   async schedule(room) {
-    const times = [room.deadline, room.readyUntil, ...room.dropAt.map((d) => d.at)].filter(Boolean);
+    const times = [room.deadline, room.readyUntil, room.retryAt, ...room.dropAt.map((d) => d.at)].filter(Boolean);
     if (times.length) await this.ctx.storage.setAlarm?.(Math.min(...times));
   }
 
@@ -62,12 +64,60 @@ export class Room {
     const sig = `${open}:${room.players.length}`;
     if (sig === this.listed) return;
     this.listed = sig;
-    const { seats, deckSize, transfer } = room.opts;
-    const body = open ? { id: room.id, host: room.players[0].name, opts: { seats, deckSize, transfer }, players: room.players.length } : { id: room.id };
+    const { seats, deckSize, transfer, stake } = room.opts;
+    const body = open ? { id: room.id, host: room.players[0].name, opts: { seats, deckSize, transfer, stake }, players: room.players.length } : { id: room.id };
     try {
       await match.get(match.idFromName('main')).fetch(`https://match/${open ? 'set' : 'del'}`, { method: 'POST', body: JSON.stringify(body) });
     } catch {
       this.listed = null; // не вышло — попробуем при следующем изменении
+    }
+  }
+
+  // Обращение к банку (балансы и ставки живут в отдельном Durable Object).
+  async bank(op, args) {
+    const b = this.env.BANK;
+    if (!b) throw new Error('Платные столы сейчас недоступны');
+    const res = await b.get(b.idFromName('main')).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op, ...args }) });
+    const json = await res.json();
+    if (json.error) throw new Error(json.error);
+    return json;
+  }
+
+  // Ставка под следующую партию замораживается за столом, поэтому ссылка — номер партии, которая ещё не началась.
+  holdRef(room) {
+    return `${room.id}:${room.round + 1}`;
+  }
+
+  // Вернуть заморозку; если банк не ответил, запомнить и повторить позже, чтобы деньги не зависли.
+  async safeRelease(room, id, ref) {
+    try {
+      await this.bank('release', { ref, user: id });
+    } catch {
+      room.releases.push({ ref, user: id });
+      room.retryAt = Date.now() + 5000;
+    }
+  }
+
+  async flushReleases(room) {
+    const todo = room.releases;
+    room.releases = [];
+    for (const r of todo) await this.safeRelease(room, r.user, r.ref);
+  }
+
+  // Итог партии: банк делит ставки по местам и обновляет статистику игроков.
+  async settle(room) {
+    if (!this.env.BANK) return;
+    const g = room.game;
+    try {
+      const r = await this.bank('settle', {
+        ref: `${room.id}:${room.round}`, draw: g.loser === null, order: finishOrder(g).map((seat) => room.players[seat].id),
+        players: room.players.map(({ id, name, photo }) => ({ id, name, photo })),
+      });
+      room.result = { stake: room.opts.stake, pot: r.pot, rake: r.rake, prizes: room.players.map((p) => r.payouts[p.id] ?? 0) };
+      room.settleRetry = false;
+    } catch {
+      room.settleRetry = true;
+      room.retryAt = Date.now() + 5000;
     }
   }
 
@@ -77,27 +127,36 @@ export class Room {
 
   // Игрок покидает стол: без партии место освобождается; в партии ему засчитывается поражение, и он вылетает;
   // после партии он просто не попадёт в следующую. Номера мест в уже сыгранной партии не сдвигаем.
-  drop(room, id) {
+  async drop(room, id) {
     const seat = room.players.findIndex((p) => p.id === id);
     if (seat < 0) return;
-    if (!room.game) room.players.splice(seat, 1);
-    else {
+    const staked = room.opts?.stake > 0;
+    if (!room.game) {
+      room.players.splice(seat, 1);
+      if (staked) await this.safeRelease(room, id, this.holdRef(room));
+    } else {
       if (!room.game.over) room.game = forfeit(room.game, seat);
       room.players[seat].gone = true;
+      if (room.game.over && room.ready.includes(id)) { // успел согласиться на новую партию и ушёл: возвращаем ставку
+        room.ready = room.ready.filter((x) => x !== id);
+        if (staked) await this.safeRelease(room, id, this.holdRef(room));
+      }
     }
   }
 
   // Партия закончилась: открываем 15 секунд на согласие. Кто не успел сходить, отключился или вышел — вылетает.
   advance(room) {
     const g = room.game;
-    if (!g?.over || room.readyUntil) return;
+    if (!g?.over || room.readyUntil) return false;
     if ((g.timedOut || g.left) && room.players[g.loser]) room.players[g.loser].gone = true;
     room.readyUntil = Date.now() + READY_MS;
     room.ready = [];
+    return true; // партия только что закончилась
   }
 
   startGame(room) {
     room.round += 1;
+    room.result = null;
     room.ready = [];
     room.readyUntil = null;
     room.game = newGame(room.players.length, room.opts);
@@ -120,9 +179,14 @@ export class Room {
 
   // Сохранить изменения и разослать их. force — окно согласия истекло, не дожидаясь всех.
   async commit(room, force = false) {
-    this.advance(room);
+    if (this.advance(room)) await this.settle(room);
+    await this.flushReleases(room);
     const alive = room.players.filter((p) => !p.gone);
+    const readied = [...room.ready];
+    const upcoming = this.holdRef(room);
     const out = room.game?.over && (force || alive.every((p) => room.ready.includes(p.id))) ? this.resolveReady(room) : [];
+    // выбывшим, кто уже заморозил ставку под новую партию, возвращаем её
+    if (room.opts?.stake > 0) for (const p of out) if (readied.includes(p.id)) await this.safeRelease(room, p.id, upcoming);
     await this.save(room);
     this.broadcast(room);
     this.kick(out);
@@ -143,7 +207,17 @@ export class Room {
     }
   }
 
-  async alarm() {
+  lock(fn) {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  alarm() {
+    return this.lock(() => this.tick());
+  }
+
+  async tick() {
     const room = await this.load();
     const now = Date.now();
     let touched = false;
@@ -151,10 +225,15 @@ export class Room {
       if (d.at > now + 50) continue;
       room.dropAt = room.dropAt.filter((x) => x.id !== d.id);
       touched = true;
-      if (!this.isOnline(d.id)) this.drop(room, d.id);
+      if (!this.isOnline(d.id)) await this.drop(room, d.id);
     }
     if (room.game && !room.game.over && room.deadline && now >= room.deadline - 100) {
       room.game = timeout(room.game);
+      touched = true;
+    }
+    if (room.retryAt && now >= room.retryAt) {
+      room.retryAt = null;
+      if (room.settleRetry && room.game?.over) await this.settle(room);
       touched = true;
     }
     const expired = room.game?.over && room.readyUntil && now >= room.readyUntil - 100;
@@ -163,7 +242,11 @@ export class Room {
   }
 
   // Закрытое соединение: даём время вернуться (мобильная сеть любит моргать), потом выкидываем.
-  async webSocketClose(ws) {
+  webSocketClose(ws) {
+    return this.lock(() => this.closed(ws));
+  }
+
+  async closed(ws) {
     const user = ws?.deserializeAttachment?.();
     if (!user) return;
     const room = await this.load();
@@ -178,7 +261,11 @@ export class Room {
     return this.webSocketClose(ws);
   }
 
-  async webSocketMessage(ws, raw) {
+  webSocketMessage(ws, raw) {
+    return this.lock(() => this.handle(ws, raw));
+  }
+
+  async handle(ws, raw) {
     try {
       if (typeof raw !== 'string' || raw.length > 8192) throw new Error('Неверное сообщение');
       const msg = JSON.parse(raw);
@@ -193,9 +280,10 @@ export class Room {
       if (msg.type === 'chat') return await this.chat(room, user, msg.text);
       if (msg.type === 'react') return this.react(user, seat, msg.id);
       if (msg.type === 'perk') return await this.perk(room, ws, user, seat, msg);
+      if (msg.type === 'profile') return await this.profile(ws, room, msg.seat);
 
       if (msg.type === 'leave') {
-        this.drop(room, user.id);
+        await this.drop(room, user.id);
         ws.serializeAttachment(null);
         return await this.commit(room);
       } else if (msg.type === 'start') {
@@ -206,7 +294,10 @@ export class Room {
       } else if (msg.type === 'ready') {
         if (!room.game?.over || !room.readyUntil) throw new Error('Сейчас не нужно');
         if (room.players[seat].gone) throw new Error('Вы вылетели со стола');
-        if (!room.ready.includes(user.id)) room.ready.push(user.id);
+        if (!room.ready.includes(user.id)) {
+          if (room.opts.stake > 0) await this.bank('hold', { user, amount: room.opts.stake, ref: this.holdRef(room) });
+          room.ready.push(user.id);
+        }
       } else {
         if (!room.game) throw new Error('Игра ещё не началась');
         const next = apply(room.game, seat, msg);
@@ -223,7 +314,7 @@ export class Room {
     const user = await verifyInitData(msg.initData, this.env.BOT_TOKEN);
     if (!user) throw new Error('Откройте игру через Telegram');
     const room = await this.load();
-    room.id ||= this.roomId;
+    room.id ||= this.roomId || crypto.randomUUID();
     room.dropAt = room.dropAt.filter((d) => d.id !== user.id); // вернулся вовремя
     if (room.players.some((p) => p.id === user.id)) {
       // уже за столом: ход и его таймер не трогаем
@@ -239,6 +330,7 @@ export class Room {
       } else if (room.players.length >= room.opts.seats) {
         throw new Error('Лобби заполнено');
       }
+      if (room.opts.stake > 0) await this.bank('hold', { user, amount: room.opts.stake, ref: this.holdRef(room) });
       room.players.push(user);
       if (room.players.length === room.opts.seats) this.startGame(room);
       await this.save(room);
@@ -247,6 +339,15 @@ export class Room {
     const log = (await this.ctx.storage.get('chat')) || [];
     ws.send(JSON.stringify({ type: 'chatlog', messages: log.map((e) => this.chatView(room, e, user.id)) }));
     this.broadcast(room);
+  }
+
+  // Профиль соперника: статистика по месту за столом (Telegram-идентификаторы игрокам не показываем).
+  async profile(ws, room, seat) {
+    const p = room.players[seat];
+    if (!Number.isInteger(seat) || !p) throw new Error('Игрока нет за столом');
+    let info = { name: p.name, photo: p.photo, games: 0, wins: 0, losses: 0, draws: 0, winRate: 0, best: 0, since: null };
+    if (this.env.BANK) info = await this.bank('profile', { id: p.id }).catch(() => info);
+    ws.send(JSON.stringify({ type: 'profile', seat, ...info, name: info.name || p.name, photo: info.photo || p.photo }));
   }
 
   // Возможности: отмена хода, подсмотреть карты соперника, подсветка ходов. Каждая ограничена числом использований за партию.
@@ -333,6 +434,7 @@ export class Room {
         ? {
             type: 'state', ...viewFor(room.game, seat), players: people,
             timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS, round: room.round,
+            ...(over && room.result ? { money: room.result } : {}),
             perks: room.perks[user.id] || { ...PERKS, hintOn: false },
             ...(room.perks[user.id]?.hintOn ? { playable: playableCards(room.game, seat) } : {}),
             ready: over ? room.players.map((p) => room.ready.includes(p.id)) : [],
