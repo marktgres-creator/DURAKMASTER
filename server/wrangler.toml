@@ -1,6 +1,7 @@
 name = "durakmaster"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
+keep_vars = true # деплой не должен стирать переменные и секреты, заданные в панели Cloudflare (токены кошельков)
 
 [vars]
 APP_URL = "https://marktgres-creator.github.io/DURAKMASTER/" # куда ведёт кнопка в боте

@@ -11,6 +11,19 @@ export class ProviderError extends Error {
   }
 }
 
+// Токен ищем по точному имени, затем по похожим: в панели Cloudflare имя секрета могли задать немного иначе.
+// Значения нигде не показываются и не логируются.
+export function findToken(env, exact, pattern) {
+  for (const name of exact) if (typeof env[name] === 'string' && env[name]) return env[name];
+  const key = Object.keys(env).find((k) => pattern.test(k) && typeof env[k] === 'string' && env[k]);
+  return key ? env[key] : undefined;
+}
+const CRYPTOBOT_NAMES = ['CRYPTOBOT_TOKEN', 'CRYPTO_BOT_TOKEN', 'CRYPTOPAY_TOKEN', 'CRYPTO_PAY_TOKEN', 'CRYPTOBOT_API_TOKEN', 'CRYPTO_PAY_API_TOKEN'];
+const XROCKET_NAMES = ['XROCKET_TOKEN', 'XROCKET_API_KEY', 'XROCKET_API_TOKEN', 'XROCKET_KEY', 'XROCKET_PAY_TOKEN', 'ROCKET_PAY_KEY', 'ROCKET_TOKEN'];
+
+// Только имена переменных окружения, похожие на ключи, нужны админке для диагностики, когда кошелёк «не подключён».
+export const secretNames = (env) => Object.keys(env).filter((k) => /token|key|secret|rocket|crypto/i.test(k) && typeof env[k] === 'string').sort();
+
 const dec = (micros) => String(Number((micros / 1e6).toFixed(6))); // 1500000 -> '1.5'
 
 async function sha256(text) {
@@ -44,7 +57,7 @@ async function request(f, url, init, log, op) {
 }
 
 function cryptobot(env, f, log) {
-  const token = env.CRYPTOBOT_TOKEN;
+  const token = findToken(env, CRYPTOBOT_NAMES, /crypto.*(token|key|secret)/i);
   if (!token) return null;
   const base = (env.CRYPTOBOT_API || 'https://pay.crypt.bot/api').replace(/\/$/, '');
   async function call(method, body, query) {
@@ -83,7 +96,7 @@ function cryptobot(env, f, log) {
 }
 
 function xrocket(env, f, log) {
-  const token = env.XROCKET_TOKEN;
+  const token = findToken(env, XROCKET_NAMES, /rocket.*(token|key|secret)/i);
   if (!token) return null;
   const base = (env.XROCKET_API || 'https://pay.xrocket.tg').replace(/\/$/, '');
   async function call(path, body) {

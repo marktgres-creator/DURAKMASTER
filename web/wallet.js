@@ -78,10 +78,11 @@ async function showWallet(notice = '') {
   document.querySelectorAll('[data-check]').forEach((b) => { b.onclick = () => checkDeposit(b.dataset.check, true); });
 }
 
-function providerSeg(selected, kind) {
+// Оба способа показываем всегда: недоступный (не подключён или выключен владельцем) виден, но неактивен.
+function providerSeg(selected) {
   const on = Object.entries(wallet.cfg.providers).filter(([, v]) => v).map(([k]) => k);
   if (!on.length) return '<div class="muted pad">Способы оплаты пока недоступны</div>';
-  return `<div class="seg" id="provSeg">${on.map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}">${PROVIDER_NAMES[k]}</button>`).join('')}</div>`;
+  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
 }
 
 function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = 'min' }) {
