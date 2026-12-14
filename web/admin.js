@@ -24,7 +24,10 @@ async function adminSummary() {
   const s = await api('admin/summary', {});
   const w = (name) => {
     const x = s.wallets[name];
-    if (!x?.connected) return `<div class="li"><div><b>${PROVIDER_NAMES[name]}</b><span class="warn">токен не задан</span></div></div>`;
+    if (!x?.connected) {
+      const want = name === 'cryptobot' ? 'CRYPTOBOT_TOKEN' : 'XROCKET_TOKEN';
+      return `<div class="li"><div><b>${PROVIDER_NAMES[name]}</b><span class="warn">токен не найден: сервер ждёт секрет ${want}</span><span>Сейчас у сервера есть: ${x?.seen?.length ? x.seen.map(esc).join(', ') : 'ничего похожего'}</span></div></div>`;
+    }
     if (!x.ok) return `<div class="li"><div><b>${PROVIDER_NAMES[name]}</b><span class="warn">${esc(x.error)}</span></div><button class="mini" data-probe="${name}">Проверить</button></div>`;
     const usdt = x.balances.find((b) => b.asset === 'USDT');
     return `<div class="li"><div><b>${PROVIDER_NAMES[name]}</b><span>${x.balances.length} валют(ы)${x.balances.filter((b) => b.asset !== 'USDT' && b.available > 0).map((b) => ` · ${b.available} ${esc(b.asset)}`).join('')}</span></div><em>${aUsd(Math.round((usdt?.available || 0) * 1e6))} $</em></div>`;

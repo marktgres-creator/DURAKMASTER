@@ -111,3 +111,17 @@ test('токены не попадают в журнал вызовов', async 
   assert.ok(logs.length >= 2);
   assert.ok(!JSON.stringify(logs).includes('tok-'), 'в журнале нет ни одного токена');
 });
+
+test('токен находится и под другим именем секрета, но чужие переменные не подхватываются', async () => {
+  const env = { BOT_TOKEN: 'telegram-token', CRYPTOBOT_API: 'https://example.test', XROCKET_API_KEY: TOKEN_B, CRYPTO_PAY_TOKEN: TOKEN_A, ADMIN_ID: '1' };
+  const p = makeProviders(env, { fetch: async () => new Response('{"ok":true,"result":[]}') });
+  assert.equal(p.cryptobot.token, TOKEN_A, 'CRYPTO_PAY_TOKEN подходит под CryptoBot');
+  assert.equal(p.xrocket.token, TOKEN_B, 'XROCKET_API_KEY подходит под xRocket');
+  const lone = makeProviders({ BOT_TOKEN: 'telegram-token', CRYPTOBOT_API: 'https://x' }, {});
+  assert.equal(lone.cryptobot, null, 'токен Telegram-бота и адрес API не принимаются за токен кошелька');
+  assert.equal(lone.xrocket, null);
+  const exactWins = makeProviders({ CRYPTOBOT_TOKEN: 'exact', CRYPTO_PAY_TOKEN: 'alias' }, {});
+  assert.equal(exactWins.cryptobot.token, 'exact', 'точное имя важнее похожих');
+  const { secretNames } = await import('../server/src/pay.js');
+  assert.deepEqual(secretNames(env), ['BOT_TOKEN', 'CRYPTOBOT_API', 'CRYPTO_PAY_TOKEN', 'XROCKET_API_KEY'].sort());
+});

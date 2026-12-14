@@ -1,7 +1,7 @@
 // Банк: единственный Durable Object с балансами игроков. Все операции с деньгами идут через него и выполняются
 // атомарно (одна транзакция SQLite, без await внутри), поэтому баланс не уйдёт в минус и деньги не задвоятся.
 import { DEFAULTS, MICRO, calcFee, fmt, splitPot, validPayouts } from './money.js';
-import { makeProviders, signatureOk, ProviderError } from './pay.js';
+import { makeProviders, signatureOk, ProviderError, secretNames } from './pay.js';
 
 class Fail extends Error {
   constructor(message, code) {
@@ -451,7 +451,7 @@ export class Bank {
     if (this.walletCache && Date.now() - this.walletCache.at < 20_000) return this.walletCache.data;
     const data = {};
     for (const [name, p] of Object.entries(this.pay)) {
-      if (!p) { data[name] = { connected: false }; continue; }
+      if (!p) { data[name] = { connected: false, seen: secretNames(this.env) }; continue; }
       try {
         data[name] = { connected: true, ok: true, balances: await p.balances() };
       } catch (e) {
