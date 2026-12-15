@@ -262,94 +262,157 @@ async function rig(h, hands, extra = {}) {
   await h.room.commit(room);
 }
 
-test('отмена хода: откат к состоянию перед последним своим броском, один раз за партию', async () => {
-  const h = harness();
-  const a = await h.join(1, { seats: 2 });
-  const b = await h.join(2);
-  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
-  await h.say(a, { type: 'attack', card: '6S' });
-  await h.say(b, { type: 'defend', card: '7S', target: '6S' });
-  assert.equal(h.last(a, 'state').table[0].d, '7S');
-  await h.say(a, { type: 'perk', name: 'undo' });
-  const g = h.last(a, 'state');
-  assert.deepEqual(g.table, [], 'стол очищен');
-  assert.deepEqual(g.hand, ['6S', '9C', 'KD'], 'карта вернулась в руку');
-  assert.deepEqual(h.last(b, 'state').hand, ['7S', 'AC', '8D'], 'и отбивающая карта соперника вернулась');
-  assert.equal(g.perks.undo, 0);
-  assert.equal(g.actor, 0, 'ход снова за тем, кто отменял');
-  assert.equal(h.last(a, 'toast').text, 'Отмена хода: u1');
-  assert.equal(h.last(b, 'toast').text, 'Отмена хода: u1');
-  await h.say(a, { type: 'perk', name: 'undo' });
-  assert.equal(h.last(a, 'error').message, 'Уже использовано');
-  await h.say(b, { type: 'perk', name: 'undo' });
-  assert.equal(h.last(b, 'error').message, 'Нечего отменять', 'у соперника после отката своих бросков нет');
+// ---------- платные бусты ----------
+// Платный стол на двоих со ставкой 1 $: банк 2 $, уровень T1 (откат 0.15 / 0.24 / 0.36, подсветка 0.10, подсмотр 0.40 / 0.80).
+async function paidTable(funds = [20, 20], seats = 2, stake = 1) {
+  const h = harness(true);
+  funds.forEach((f, i) => h.give(i + 1, f));
+  const ws = [await h.join(1, { seats, stake: $$(stake) })];
+  for (let i = 2; i <= seats; i++) ws.push(await h.join(i));
+  return { h, ws };
+}
+const spent = (h, id) => h.bank.one("SELECT COALESCE(SUM(price), 0) AS s FROM boosts WHERE user = ?", id).s;
+
+test('бусты платные: на столе без ставки их нет совсем', async () => {
+  for (const withBank of [true, false]) {
+    const h = harness(withBank);
+    const a = await h.join(1, { seats: 2 });
+    await h.join(2);
+    assert.equal(h.last(a, 'state').perks.enabled, false);
+    for (const name of ['undo', 'peek', 'hint']) {
+      await h.say(a, { type: 'perk', name });
+      assert.equal(h.last(a, 'error').message, 'Бусты доступны только на столах со ставкой');
+    }
+  }
 });
 
-test('подглядеть: карты видит только тот, кто подглядывает, один раз за партию', async () => {
-  const h = harness();
-  const a = await h.join(1, { seats: 2 });
-  const b = await h.join(2);
+test('откат хода: платный, цена растёт 100% → 160% → 240%, три раза за партию, всё после своего броска отменяется', async () => {
+  const { h, ws: [a, b] } = await paidTable();
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  const v = h.last(a, 'state').perks;
+  assert.deepEqual([v.enabled, v.undo, v.hint.price, v.peek.price], [true, { left: 3, price: $$(0.15) }, $$(0.1), $$(0.4)]);
+  const prices = [0.15, 0.24, 0.36];
+  for (let i = 0; i < 3; i++) {
+    await h.say(a, { type: 'attack', card: '6S' });
+    await h.say(b, { type: 'defend', card: '7S', target: '6S' });
+    assert.equal(h.last(a, 'state').table[0].d, '7S');
+    const before = h.money(1).balance;
+    await h.say(a, { type: 'perk', name: 'undo' });
+    const g = h.last(a, 'state');
+    assert.deepEqual(g.table, [], 'стол очищен, в том числе ответ соперника');
+    assert.deepEqual(g.hand, ['6S', '9C', 'KD']);
+    assert.deepEqual(h.last(b, 'state').hand, ['7S', 'AC', '8D']);
+    assert.equal(h.money(1).balance, before - $$(prices[i]), `откат №${i + 1} стоит ${prices[i]} $`);
+    assert.equal(g.perks.undo.left, 2 - i);
+  }
+  assert.equal(h.last(a, 'toast').text, 'Отмена хода: u1');
+  await h.say(a, { type: 'attack', card: '6S' });
+  const left = h.money(1).balance;
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(a, 'error').message, 'Лимит этого буста в партии исчерпан');
+  assert.equal(h.money(1).balance, left, 'сверх лимита ничего не списывается');
+  assert.equal(spent(h, 1), $$(0.75));
+  assert.equal(h.bank.one("SELECT SUM(amount) AS s FROM revenue WHERE kind = 'boost'").s, $$(0.75), 'деньги ушли владельцу');
+  assert.equal(h.money(2).balance, $$(19), 'у соперника с откатом ничего не списалось');
+});
+
+test('откат, подсмотр: условия проверяются до списания денег', async () => {
+  const { h, ws: [a, b] } = await paidTable();
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  const money0 = h.money(1).balance;
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(a, 'error').message, 'Нечего отменять');
+  await h.say(a, { type: 'attack', card: '6S' }); // дальше ход соперника
+  await h.say(a, { type: 'perk', name: 'peek' });
+  assert.equal(h.last(a, 'error').message, 'Подглядывать можно только на своём ходу');
+  assert.equal(h.money(1).balance, money0, 'ни за откат без хода, ни за подсмотр не в свой ход денег не взяли');
+  assert.equal(spent(h, 1), 0);
+  await rig(h, [['6S', '9C'], ['7S', 'AC']], { deck: [] });
+  await h.say(a, { type: 'perk', name: 'peek' });
+  assert.equal(h.last(a, 'error').message, 'В финале партии подглядывать нельзя');
+  assert.equal(spent(h, 1), 0);
+});
+
+test('подсмотр: 0.40 и 0.80, два раза за партию, карты видит только купивший', async () => {
+  const { h, ws: [a, b] } = await paidTable();
   await rig(h, [['6S', '9C'], ['7S', 'AC', '8D']]);
   await h.say(a, { type: 'perk', name: 'peek' });
   assert.deepEqual(h.last(a, 'peek'), { type: 'peek', seat: 1, cards: ['7S', 'AC', '8D'], ms: 6000 });
-  assert.equal(h.out(b, 'peek').length, 0, 'соперник ничего не получает');
-  assert.equal(h.last(a, 'state').perks.peek, 0);
+  assert.equal(h.out(b, 'peek').length, 0, 'соперник не видит, что на него смотрели');
+  assert.equal(h.last(a, 'toast').text, 'Подсмотр карт: −0.40 $');
+  assert.deepEqual(h.last(a, 'state').perks.peek, { left: 1, price: $$(0.8) });
   await h.say(a, { type: 'perk', name: 'peek' });
-  assert.equal(h.last(a, 'error').message, 'Уже использовано');
-
-  const t = harness();
-  const [x, y, z] = [await t.join(1, { seats: 3 }), await t.join(2), await t.join(3)];
+  assert.equal(spent(h, 1), $$(1.2));
+  await h.say(a, { type: 'perk', name: 'peek' });
+  assert.equal(h.last(a, 'error').message, 'Лимит этого буста в партии исчерпан');
+  assert.equal(spent(h, 1), $$(1.2));
+  const t = harness(true);
+  [1, 2, 3].forEach((id) => t.give(id, 20));
+  const [x, y, z] = [await t.join(1, { seats: 3, stake: $$(1) }), await t.join(2), await t.join(3)];
   await t.say(x, { type: 'perk', name: 'peek', seat: 0 });
-  assert.equal(t.last(x, 'error').message, 'Некого подглядывать', 'себя подглядывать нельзя');
+  assert.equal(t.last(x, 'error').message, 'Некого подглядывать');
+  assert.equal(spent(t, 1), 0, 'себя подглядывать нельзя, денег не взяли');
   await t.say(x, { type: 'perk', name: 'peek', seat: 2 });
   assert.equal(t.last(x, 'peek').seat, 2);
+  assert.equal(spent(t, 1), $$(0.4)); // банк 3 $ — тоже уровень T1
   assert.equal(t.out(y, 'peek').length + t.out(z, 'peek').length, 0);
 });
 
-test('подсветка: включается один раз, действует всю партию, только на своём ходу и только для себя', async () => {
-  const h = harness();
-  const a = await h.join(1, { seats: 2 });
-  const b = await h.join(2);
+test('подсветка: 0.10, один раз за партию, действует всю партию, только для купившего', async () => {
+  const { h, ws: [a, b] } = await paidTable();
   await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
-  assert.equal(h.last(a, 'state').playable, undefined, 'без включения подсветки нет');
+  assert.equal(h.last(a, 'state').playable, undefined, 'без покупки подсветки нет');
   await h.say(a, { type: 'perk', name: 'hint' });
   let g = h.last(a, 'state');
   assert.deepEqual([...g.playable].sort(), ['6S', '9C', 'KD']);
-  assert.equal(g.perks.hint, 0);
-  assert.equal(g.perks.hintOn, true);
-  assert.equal(h.last(b, 'state').playable, undefined, 'у соперника подсветки нет');
+  assert.deepEqual(g.perks.hint, { left: 0, price: null, on: true });
+  assert.equal(spent(h, 1), $$(0.1));
+  assert.equal(h.last(b, 'state').playable, undefined);
   await h.say(a, { type: 'perk', name: 'hint' });
-  assert.equal(h.last(a, 'error').message, 'Уже использовано');
+  assert.equal(h.last(a, 'error').message, 'Лимит этого буста в партии исчерпан');
   await h.say(a, { type: 'attack', card: '9C' });
-  g = h.last(a, 'state');
-  assert.deepEqual(g.playable, [], 'ход соперника — подсвечивать нечего');
-  assert.equal(g.perks.hintOn, true, 'но подсветка остаётся включённой');
-  await h.say(b, { type: 'defend', card: 'AC', target: '9C' });
-  g = h.last(a, 'state');
-  assert.deepEqual(g.playable, [], 'подкидывать можно только 9 и A: у Марка их нет, значит нечем');
-});
-
-test('возможности работают только в идущей партии, а новая партия возвращает их', async () => {
-  const h = harness();
-  const a = await h.join(1, { seats: 2 });
-  await h.say(a, { type: 'perk', name: 'hint' });
-  assert.equal(h.last(a, 'error').message, 'Сейчас нельзя', 'пока стол ждёт игроков, партии нет');
-  const b = await h.join(2);
-  await h.say(a, { type: 'perk', name: 'hint' });
-  assert.equal(h.last(a, 'state').perks.hintOn, true);
-  await h.say(a, { type: 'perk', name: 'teleport' });
-  assert.equal(h.last(a, 'error').message, 'Неизвестная возможность');
-  // партия окончена: возможности недоступны, а в новой раздаются заново
+  assert.deepEqual(h.last(a, 'state').playable, [], 'ход соперника — подсвечивать нечего');
+  assert.equal(h.last(a, 'state').perks.hint.on, true);
+  // новая партия: бусты и цены выдаются заново, подсветка выключена
   const room = await h.room.load();
-  room.game.over = true;
-  room.game.loser = 1;
+  room.game.over = true; room.game.loser = 1; room.game.out = [0];
   await h.room.commit(room);
-  await h.say(a, { type: 'perk', name: 'undo' });
-  assert.equal(h.last(a, 'error').message, 'Сейчас нельзя');
+  await h.say(a, { type: 'perk', name: 'hint' });
+  assert.equal(h.last(a, 'error').message, 'Сейчас нельзя', 'после финала бусты не покупаются');
   await h.say(a, { type: 'ready' });
   await h.say(b, { type: 'ready' });
-  const g = h.last(a, 'state');
-  assert.deepEqual(g.perks, { undo: 1, peek: 1, hint: 1, hintOn: false });
+  g = h.last(a, 'state');
+  assert.deepEqual([g.perks.hint.on, g.perks.hint.left, g.perks.undo.left, g.perks.peek.left], [false, 1, 3, 2]);
+  assert.equal(g.playable, undefined);
+});
+
+test('бусты: не хватает денег — эффекта нет и списания нет; суточный предел; выключение владельцем', async () => {
+  const { h, ws: [a] } = await paidTable([1.05, 20]);
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  await h.say(a, { type: 'attack', card: '6S' });
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.match(h.last(a, 'error').message, /Недостаточно средств: буст стоит 0\.15 \$/);
+  assert.equal(h.last(a, 'state').table.length, 1, 'ход остался на столе: без оплаты откат не работает');
+  assert.equal(h.money(1).balance, $$(0.05));
+
+  const d = await paidTable();
+  await d.h.bank.rpc({ op: 'a.settings', admin: true, patch: { boosts: { daily: [$$(0.3), $$(100), $$(500)] } } });
+  await rig(d.h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
+  for (const ok of [true, false]) {
+    await d.h.say(d.ws[0], { type: 'attack', card: '6S' });
+    await d.h.say(d.ws[0], { type: 'perk', name: 'undo' });
+    if (!ok) assert.match(d.h.last(d.ws[0], 'error').message, /Суточный лимит трат на бусты 0\.30 \$/);
+  }
+  assert.equal(spent(d.h, 1), $$(0.15), 'второй откат (0.24) вышел бы за 0.30 в сутки');
+
+  const off = harness(true);
+  off.give(1, 20); off.give(2, 20);
+  await off.bank.rpc({ op: 'a.settings', admin: true, patch: { boosts: { enabled: false } } });
+  const x = await off.join(1, { seats: 2, stake: $$(1) });
+  await off.join(2);
+  assert.equal(off.last(x, 'state').perks.enabled, false);
+  await off.say(x, { type: 'perk', name: 'hint' });
+  assert.equal(off.last(x, 'error').message, 'Бусты доступны только на столах со ставкой');
 });
 
 test('отбивающий в переводном видит, какими картами можно перевести', async () => {

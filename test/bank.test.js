@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Bank } from '../server/src/bank.js';
-import { DEFAULTS, MICRO, splitPot, validStake, validPayouts, calcFee } from '../server/src/money.js';
+import { DEFAULTS, MICRO, splitPot, validStake, validPayouts, calcFee, boostPrices, tierOf, dailyBoostCap, validBoosts } from '../server/src/money.js';
 
 // Настоящий SQL на node:sqlite под интерфейсом Durable Object; кошельки — заглушка PAY_MOCK.
 function makeBank(env = {}) {
@@ -205,6 +205,60 @@ test('админка: только владельцу, сводка сходит
   await rejects(rpc('hold', { user: U(1), amount: $(1), ref: 'm' }), /технические работы/);
 });
 
+test('цены бустов по банку стола: таблица T1–T6, ступени цены, малые банки дешевле', () => {
+  const at = (usd) => boostPrices($(usd));
+  const row = (q) => [q.tier + 1, q.prices.undo.map((x) => x / MICRO), q.prices.hint.map((x) => x / MICRO), q.prices.peek.map((x) => x / MICRO)];
+  assert.deepEqual(row(at(2)), [1, [0.15, 0.24, 0.36], [0.1], [0.4, 0.8]]);
+  assert.deepEqual(row(at(4.99)), [1, [0.15, 0.24, 0.36], [0.1], [0.4, 0.8]]);
+  assert.deepEqual(row(at(5)), [2, [0.75, 1.2, 1.8], [0.4], [2, 4]]);
+  assert.deepEqual(row(at(39.99)), [2, [0.75, 1.2, 1.8], [0.4], [2, 4]]);
+  assert.deepEqual(row(at(40)), [3, [3, 4.8, 7.2], [1.5], [8, 16]]);
+  assert.deepEqual(row(at(200)), [4, [12, 19.2, 28.8], [6], [30, 60]]);
+  assert.deepEqual(row(at(1000)), [5, [45, 72, 108], [22], [110, 220]]);
+  assert.deepEqual(row(at(5000)), [6, [180, 288, 432], [90], [400, 800]]);
+  assert.deepEqual(row(at(0.5)), [1, [0.08, 0.12, 0.18], [0.05], [0.2, 0.4]], 'банк меньше 1 $: цены пропорционально ниже, но не дешевле цента');
+  assert.deepEqual([tierOf($(1)), tierOf($(4000)), tierOf($(9999))], [0, 4, 5]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((t) => dailyBoostCap(t) / MICRO), [20, 20, 100, 100, 500, 500]);
+  assert.ok(validBoosts(DEFAULTS.boosts));
+  const bad = structuredClone(DEFAULTS.boosts);
+  bad.tiers[1].upTo = 1;
+  assert.ok(!validBoosts(bad), 'границы банка должны расти');
+  assert.ok(!validBoosts({ ...DEFAULTS.boosts, daily: [1, 2] }));
+});
+
+test('покупка буста: цена по ступени, баланс и доход, лимиты, возврат, цены фиксируются на партию', async () => {
+  const { bank, rpc } = makeBank();
+  give(bank, 1, 10);
+  await rejects(rpc('boost', { ref: 'p1', user: U(1), kind: 'undo' }), /недоступны/);
+  const q = await rpc('boostQuote', { ref: 'p1', pot: $(2) });
+  assert.equal(q.enabled, true);
+  await rpc('a.settings', { admin: true, patch: { boosts: { tiers: DEFAULTS.boosts.tiers.map((t) => ({ ...t, undo: t.undo * 10 })) } } });
+  assert.deepEqual((await rpc('boostQuote', { ref: 'p1', pot: $(2) })).prices.undo, q.prices.undo, 'прайс партии не меняется после старта');
+  assert.equal((await rpc('boostQuote', { ref: 'p2', pot: $(2) })).prices.undo[0], $(1.5), 'а новая партия уже по новому прайсу');
+  assert.equal((await rpc('boostQuote', { ref: 'free', pot: 0 })).enabled, false, 'без ставки бустов нет');
+  await rejects(rpc('boost', { ref: 'free', user: U(1), kind: 'hint' }), /недоступны/);
+  await rejects(rpc('boost', { ref: 'p1', user: U(1), kind: 'fly' }), /Неизвестный буст/);
+  assert.deepEqual(await rpc('boost', { ref: 'p1', user: U(1), kind: 'undo' }), { price: $(0.15), used: 1 });
+  assert.deepEqual(await rpc('boost', { ref: 'p1', user: U(1), kind: 'undo' }), { price: $(0.24), used: 2 });
+  assert.equal((await rpc('boost', { ref: 'p1', user: U(1), kind: 'undo' })).price, $(0.36));
+  await rejects(rpc('boost', { ref: 'p1', user: U(1), kind: 'undo' }), /Лимит/);
+  assert.equal((await rpc('boost', { ref: 'p1', user: U(1), kind: 'peek' })).price, $(0.4));
+  assert.equal(bal(bank, 1).balance, $(10 - 0.15 - 0.24 - 0.36 - 0.4));
+  assert.equal(bank.one("SELECT SUM(amount) AS s FROM revenue WHERE kind = 'boost'").s, $(1.15));
+  assert.equal(bank.one("SELECT COUNT(*) AS c FROM tx WHERE kind = 'boost'").c, 4);
+  assert.deepEqual(await rpc('boostRefund', { ref: 'p1', user: 1, kind: 'peek' }), { ok: true, refunded: $(0.4) });
+  assert.equal(bank.one("SELECT SUM(amount) AS s FROM revenue WHERE kind = 'boost'").s, $(0.75), 'возврат вычитается из дохода');
+  assert.equal(bal(bank, 1).balance, $(10 - 0.75));
+  assert.equal((await rpc('boostRefund', { ref: 'p1', user: 1, kind: 'peek' })).refunded, 0, 'нечего возвращать — ничего не происходит');
+  const s = await rpc('a.summary', { admin: true });
+  assert.equal(s.boosts.byKind.undo.count, 3);
+  assert.equal(s.boosts.total, $(0.75));
+  assert.equal(s.boosts.shareOfRake, null, 'партий с комиссией ещё нет');
+  await rejects(rpc('a.settings', { admin: true, patch: { boosts: { tiers: [{ upTo: 5, undo: 1, hint: 1, peek: 1 }] } } }), /Цены бустов неверны/);
+  await rpc('a.settings', { admin: true, patch: { boosts: { enabled: false } } });
+  assert.equal((await rpc('boostQuote', { ref: 'p3', pot: $(2) })).enabled, false, 'владелец может выключить бусты');
+});
+
 test('сохранение денег: при любых операциях сумма на счетах = внесено − выведено − комиссия партий', async () => {
   const { bank, rpc } = makeBank();
   let seed = 7;
@@ -214,23 +268,25 @@ test('сохранение денег: при любых операциях су
   let game = 0;
   for (let step = 0; step < 300; step++) {
     const id = ids[rnd(4)];
-    const op = rnd(6);
+    const op = rnd(7);
     try {
       if (op === 0) { const d = await rpc('deposit', { user: U(id), provider: rnd(2) ? 'cryptobot' : 'xrocket', amount: $(1 + rnd(30)) }); await rpc('mockPay', { extId: `mock_${d.id}` }); await rpc('depositCheck', { user: U(id), id: d.id }); }
       else if (op === 1) await rpc('withdraw', { user: U(id), provider: 'cryptobot', amount: $(2 + rnd(20)) });
       else if (op === 2) { bank.run('UPDATE users SET adult = 1 WHERE id = ?', id); await rpc('hold', { user: U(id), amount: $(0.25 * (1 + rnd(8))), ref: `t${game}` }); }
       else if (op === 3) await rpc('release', { ref: `t${game}`, user: id });
       else if (op === 4) { const h = bank.all('SELECT user FROM holds WHERE ref = ?', `t${game}`).map((x) => x.user); if (h.length >= 2) { await rpc('settle', { ref: `t${game}`, order: h.sort(() => rnd(3) - 1), draw: rnd(5) === 0, players: h.map(U) }); game++; } }
-      else await rpc('mockPay', { fail: ['', 'definitive', 'network'][rnd(3)] });
+      else if (op === 5) await rpc('mockPay', { fail: ['', 'definitive', 'network'][rnd(3)] });
+      else { await rpc('boostQuote', { ref: `t${game}`, pot: $(2) }); await rpc('boost', { user: U(id), ref: `t${game}`, kind: ['undo', 'hint', 'peek'][rnd(3)] }); }
     } catch (e) {
-      if (!/Недостаточно|Неверная|Суточный|Сумма|Минимальный|Слишком/.test(e.message)) throw e;
+      if (!/Недостаточно|Неверная|Суточный|Сумма|Минимальный|Слишком|Лимит/.test(e.message)) throw e;
     }
     if (step % 25 === 0) {
       const sum = bank.one('SELECT COALESCE(SUM(balance + held), 0) AS s FROM users').s;
       const credited = bank.one("SELECT COALESCE(SUM(amount - fee), 0) AS s FROM deposits WHERE status = 'paid'").s;
       const out = bank.one("SELECT COALESCE(SUM(amount + fee), 0) AS s FROM withdrawals WHERE status IN ('done', 'processing', 'review')").s;
       const rake = bank.one("SELECT COALESCE(SUM(amount), 0) AS s FROM revenue WHERE kind = 'rake'").s;
-      assert.equal(sum, credited - out - rake, `баланс разошёлся на шаге ${step}`);
+      const boosts = bank.one('SELECT COALESCE(SUM(price), 0) AS s FROM boosts').s;
+      assert.equal(sum, credited - out - rake - boosts, `баланс разошёлся на шаге ${step}`);
     }
   }
   assert.ok(bank.one('SELECT MIN(balance) AS m, MIN(held) AS h FROM users').m >= 0);

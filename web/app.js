@@ -277,23 +277,41 @@ const PERK_NAMES = { undo: 'Undo', peek: 'Peek', hint: 'Hint' };
 let peekPick = false; // ждём, чьи карты подсмотреть (в партии на троих и больше)
 for (const name of Object.keys(PERK_ICONS)) $(`perk${PERK_NAMES[name]}`).innerHTML = `${PERK_ICONS[name]}<b class="uses"></b>`;
 
-$('perkUndo').onclick = () => send({ type: 'perk', name: 'undo' });
-$('perkHint').onclick = () => send({ type: 'perk', name: 'hint' });
-$('perkPeek').onclick = () => {
-  if (state.n === 2) return send({ type: 'perk', name: 'peek' });
-  peekPick = !peekPick;
+// Бусты платные: цену и остаток присылает сервер, деньги списываются с баланса только после подтверждения.
+const PERK_TITLE = { undo: 'Откат хода', peek: 'Подсмотр карт соперника', hint: 'Подсветка ходов до конца партии' };
+
+function buyBoost(name, extra = {}) {
+  const info = state?.perks?.[name];
+  if (!info?.price) return;
+  const ask = `${PERK_TITLE[name]} за ${money(info.price)} $? Сумма спишется с баланса сразу и не возвращается.`;
+  const go = (ok) => ok && send({ type: 'perk', name, ...extra });
+  if (window.Telegram.WebApp.showConfirm) window.Telegram.WebApp.showConfirm(ask, go);
+  else go(confirm(ask));
+}
+
+function perkTap(name) {
+  if (!state?.perks?.enabled) return flash('Бусты доступны только на столах со ставкой');
+  if (name !== 'peek' || state.n === 2) return buyBoost(name);
+  peekPick = !peekPick; // партия на троих и больше: сначала выбираем, чьи карты смотреть
   render();
-};
+}
+$('perkUndo').onclick = () => perkTap('undo');
+$('perkHint').onclick = () => perkTap('hint');
+$('perkPeek').onclick = () => perkTap('peek');
 
 function renderPerks() {
   const live = state && !state.lobby && !state.over;
+  const paid = !!state?.perks?.enabled;
   $('tools').classList.toggle('off', !live);
   for (const name of Object.keys(PERK_ICONS)) {
     const btn = $(`perk${PERK_NAMES[name]}`);
-    const left = state?.perks?.[name] ?? 0;
-    btn.querySelector('.uses').textContent = left;
-    btn.disabled = !live || left <= 0;
-    btn.classList.toggle('on', name === 'hint' && !!state?.perks?.hintOn);
+    const info = state?.perks?.[name];
+    const done = name === 'hint' && info?.on;
+    btn.querySelector('.uses').textContent = !paid ? '$' : done ? '✓' : info?.price ? money(info.price) : '—';
+    btn.disabled = !live || (paid && !done && !info?.price);
+    btn.classList.toggle('nopay', live && !paid);
+    btn.classList.toggle('on', !!done);
+    btn.title = !paid ? 'Только на столах со ставкой' : info?.price ? `${PERK_TITLE[name]}: ${money(info.price)} $` : '';
   }
 }
 
@@ -933,7 +951,7 @@ function renderAvatars() {
       continue;
     }
     const picking = peekPick && seat !== state.you && !p.gone;
-    el.onclick = seat === state.you ? toggleReact : picking ? () => { peekPick = false; send({ type: 'perk', name: 'peek', seat }); render(); } : () => send({ type: 'profile', seat });
+    el.onclick = seat === state.you ? toggleReact : picking ? () => { peekPick = false; buyBoost('peek', { seat }); render(); } : () => send({ type: 'profile', seat });
     el.className = `avatar ${seat === state.you ? 'me' : 'opp'}${p.gone ? ' gone' : ''}${picking ? ' pick' : ''}`;
     avatar(el, p, {
       active: state.actor === seat,

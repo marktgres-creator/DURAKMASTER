@@ -17,6 +17,21 @@ export const DEFAULTS = {
   providers: { cryptobot: { enabled: true }, xrocket: { enabled: true } },
   // Оценка собственных расходов кошельков, нужна только чтобы в аналитике считать чистую прибыль.
   providerCost: { cryptobot: { depositPct: 0, withdrawFixed: 0 }, xrocket: { depositPct: 0, withdrawFixed: 0 } },
+  // Бусты платные: цена зависит от банка стола (ставка × число игроков), списывается с внутреннего баланса и не возвращается.
+  // Цена ≈ эффект буста в процентах банка × 1.5–2: откат ≈ 1.5% банка, подсветка ≈ 1–2%, подсмотр ≈ 5–6%.
+  boosts: {
+    enabled: true,
+    tiers: [ // upTo — верхняя граница банка (не включая); у последнего уровня границы нет
+      { upTo: 5 * MICRO, undo: 150_000, hint: 100_000, peek: 400_000 },
+      { upTo: 40 * MICRO, undo: 750_000, hint: 400_000, peek: 2 * MICRO },
+      { upTo: 200 * MICRO, undo: 3 * MICRO, hint: 1_500_000, peek: 8 * MICRO },
+      { upTo: 1000 * MICRO, undo: 12 * MICRO, hint: 6 * MICRO, peek: 30 * MICRO },
+      { upTo: 5000 * MICRO, undo: 45 * MICRO, hint: 22 * MICRO, peek: 110 * MICRO },
+      { upTo: null, undo: 180 * MICRO, hint: 90 * MICRO, peek: 400 * MICRO },
+    ],
+    steps: { undo: [100, 160, 240], hint: [100], peek: [100, 200] }, // % от базовой цены на 1-й, 2-й, 3-й раз за партию; длина списка = лимит
+    daily: [20 * MICRO, 100 * MICRO, 500 * MICRO], // суточный предел трат одного игрока на бусты: столы T1–T2, T3–T4, T5 и выше
+  },
   turnoverRatio: 0, // вывод разрешён после оборота ≥ N × сумма пополнений (0 — не требовать)
   maintenance: false, // true — платные столы временно закрыты
 };
@@ -44,4 +59,33 @@ export function validPayouts(payouts) {
     if (p.reduce((a, b) => a + b, 0) > 100 || p.some((x, i) => i && x < p[i - 1])) return false;
   }
   return true;
+}
+
+// ---- бусты ----
+export const BOOST_KINDS = ['undo', 'hint', 'peek'];
+
+export function tierOf(pot, tiers = DEFAULTS.boosts.tiers) {
+  const i = tiers.findIndex((t) => t.upTo === null || pot < t.upTo);
+  return i < 0 ? tiers.length - 1 : i;
+}
+
+// Цены бустов на партию с банком pot: по каждому виду — список цен на 1-й, 2-й, ... раз. Банк меньше 1 $ — цены пропорционально ниже.
+export function boostPrices(pot, cfg = DEFAULTS.boosts) {
+  const tier = tierOf(pot, cfg.tiers);
+  const scale = pot < MICRO ? Math.max(pot, 1) / MICRO : 1;
+  const prices = {};
+  for (const kind of BOOST_KINDS) {
+    prices[kind] = cfg.steps[kind].map((pct) => Math.max(CENT, Math.ceil((cfg.tiers[tier][kind] * scale * pct) / 100 / CENT - 1e-9) * CENT));
+  }
+  return { tier, prices };
+}
+
+export const dailyBoostCap = (tier, cfg = DEFAULTS.boosts) => cfg.daily[tier <= 1 ? 0 : tier <= 3 ? 1 : 2];
+
+export function validBoosts(b) {
+  const num = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  if (!b || typeof b.enabled !== 'boolean' || !Array.isArray(b.tiers) || b.tiers.length < 1) return false;
+  if (!b.tiers.every((t, i) => BOOST_KINDS.every((k) => num(t[k])) && (i === b.tiers.length - 1 ? t.upTo === null : num(t.upTo) && t.upTo > 0 && (i === 0 || t.upTo > b.tiers[i - 1].upTo)))) return false;
+  if (!BOOST_KINDS.every((k) => Array.isArray(b.steps?.[k]) && b.steps[k].length <= 10 && b.steps[k].every((x) => num(x) && x > 0))) return false;
+  return Array.isArray(b.daily) && b.daily.length === 3 && b.daily.every(num);
 }

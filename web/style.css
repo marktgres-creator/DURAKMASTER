@@ -419,3 +419,19 @@ body { background: #1d4478; }
 .seg[data-key=stake] button:first-child { grid-column: span 2; }
 .calc .pot { font-size: 15px; font-weight: 800; }
 .calc .pot span { color: #fff; }
+
+/* платные бусты: на кнопке цена, а не количество */
+.perk .uses { min-width: 22px; font-size: 10px; font-weight: 800; letter-spacing: -.2px; padding: 0 5px; }
+.perk .uses::before { content: ''; }
+.perk.nopay { opacity: .6; }
+.perk.nopay .uses { background: #6b7a90; }
+
+.tierrow { display: grid; grid-template-columns: 30px repeat(4, 1fr); align-items: end; gap: 6px; margin-bottom: 8px; }
+.tierrow b { padding-bottom: 10px; font-size: 13px; color: #ffd84a; }
+.tierrow label, .stepsrow { font-size: 10.5px; color: var(--muted); }
+.tierrow label span { display: block; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tierrow .field { padding: 8px 6px; margin: 0; font-size: 14px; text-align: right; }
+.stepsrow { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.stepsrow b { width: 84px; font-size: 13px; color: #fff; }
+.stepsrow .field { flex: 1; min-width: 0; margin: 0; padding: 8px 6px; font-size: 14px; text-align: center; }
+.stepsrow em { font-style: normal; white-space: nowrap; }
