@@ -1,12 +1,13 @@
-import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards, finishOrder } from './engine.js';
+import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards, finishOrder, actor } from './engine.js';
 import { verifyInitData } from './auth.js';
 
 export const TURN_MS = 30000;
 export const READY_MS = 15000; // сколько у игроков на согласие сыграть ещё раз
 export const GRACE_MS = 20000; // сколько ждём вернувшегося игрока, прежде чем выкинуть его из-за стола
 export const REACTIONS = ['lol', 'cool', 'angry', 'cry', 'hmm', 'wow', 'crown', 'tomato'];
-// Возможности из нижней панели. Пока бесплатные, но ограниченные: сколько раз за партию. Позже станут платными.
-const PERKS = { undo: 1, peek: 1, hint: 1 };
+// Бусты из нижней панели платные (цены и лимиты на партию задаёт банк), бесплатных нет. Здесь считаем, сколько уже куплено в партии.
+const fresh = () => ({ undo: 0, hint: 0, peek: 0, hintOn: false });
+const BOOST_LABEL = { undo: 'Откат хода', hint: 'Подсветка ходов', peek: 'Подсмотр карт' };
 const SNAPS_KEEP = 40; // сколько последних своих бросков можно откатить
 export const PEEK_MS = 6000; // сколько секунд видно подсмотренные карты
 const CHAT_KEEP = 40;
@@ -44,6 +45,7 @@ export class Room {
 
   // Сохраняет комнату, сбрасывает таймер хода и обновляет запись в списке открытых столов.
   async save(room) {
+    await this.ensureQuote(room);
     room.deadline = room.game && !room.game.over ? Date.now() + TURN_MS : null;
     await this.ctx.storage.put('room', room);
     await this.schedule(room);
@@ -104,6 +106,32 @@ export class Room {
     for (const r of todo) await this.safeRelease(room, r.user, r.ref);
   }
 
+  gameRef(room) {
+    return `${room.id}:${room.round}`;
+  }
+
+  // Цены бустов фиксируются на всю партию. На столе без ставки бусты недоступны.
+  async ensureQuote(room) {
+    if (room.quote || !room.game || room.game.over) return;
+    if (!(room.opts?.stake > 0) || !this.env.BANK) {
+      room.quote = { enabled: false, tier: -1, prices: { undo: [], hint: [], peek: [] } };
+      return;
+    }
+    try {
+      room.quote = await this.bank('boostQuote', { ref: this.gameRef(room), pot: room.opts.stake * room.game.hands.length });
+    } catch {
+      // банк не ответил — попробуем при следующем сохранении, пока бусты выключены
+    }
+  }
+
+  // Что видит игрок про бусты: сколько осталось и сколько стоит следующий.
+  perksView(room, id) {
+    const q = room.quote;
+    const used = room.perks[id] || fresh();
+    const one = (k) => ({ left: Math.max(0, (q?.prices[k]?.length || 0) - used[k]), price: q?.prices[k]?.[used[k]] ?? null });
+    return { enabled: !!q?.enabled && !!room.game && !room.game.over, undo: one('undo'), peek: one('peek'), hint: { ...one('hint'), on: used.hintOn } };
+  }
+
   // Итог партии: банк делит ставки по местам и обновляет статистику игроков.
   async settle(room) {
     if (!this.env.BANK) return;
@@ -160,7 +188,8 @@ export class Room {
     room.ready = [];
     room.readyUntil = null;
     room.game = newGame(room.players.length, room.opts);
-    room.perks = Object.fromEntries(room.players.map((p) => [p.id, { ...PERKS, hintOn: false }]));
+    room.perks = Object.fromEntries(room.players.map((p) => [p.id, fresh()]));
+    room.quote = null; // цены бустов на эту партию запросим у банка при сохранении
     room.snaps = [];
   }
 
@@ -350,31 +379,46 @@ export class Room {
     ws.send(JSON.stringify({ type: 'profile', seat, ...info, name: info.name || p.name, photo: info.photo || p.photo }));
   }
 
-  // Возможности: отмена хода, подсмотреть карты соперника, подсветка ходов. Каждая ограничена числом использований за партию.
+  // Платные бусты: откат хода, подсмотр карт соперника, подсветка ходов. Сначала проверяем, что эффект возможен, потом списываем деньги.
   async perk(room, ws, user, seat, msg) {
     const g = room.game;
+    const kind = msg.name;
     if (!g || g.over) throw new Error('Сейчас нельзя');
-    if (!(msg.name in PERKS)) throw new Error('Неизвестная возможность');
-    const mine = (room.perks[user.id] ||= { ...PERKS, hintOn: false });
-    if (mine[msg.name] <= 0) throw new Error('Уже использовано');
-    if (msg.name === 'hint') {
-      mine.hint -= 1;
-      mine.hintOn = true; // дальше действует до конца партии
-    } else if (msg.name === 'peek') {
-      const target = Number.isInteger(msg.seat) ? msg.seat : g.n === 2 ? 1 - seat : -1;
-      if (target < 0 || target >= g.n || target === seat || !g.hands[target].length) throw new Error('Некого подглядывать');
-      mine.peek -= 1;
-      ws.send(JSON.stringify({ type: 'peek', seat: target, cards: [...g.hands[target]], ms: PEEK_MS })); // карты видит только тот, кто подглядывает
-    } else {
-      // откат к состоянию перед последним броском своей карты: всё, что случилось после, отменяется
-      const at = room.snaps.map((s) => s.seat).lastIndexOf(seat);
+    if (!(kind in BOOST_LABEL)) throw new Error('Неизвестный буст');
+    const q = room.quote;
+    if (!(room.opts.stake > 0) || !q?.enabled) throw new Error('Бусты доступны только на столах со ставкой');
+    const mine = (room.perks[user.id] ||= fresh());
+    if (mine[kind] >= q.prices[kind].length) throw new Error('Лимит этого буста в партии исчерпан');
+    let target;
+    let at;
+    if (kind === 'peek') {
+      if (actor(g) !== seat) throw new Error('Подглядывать можно только на своём ходу');
+      if (!g.deck.length) throw new Error('В финале партии подглядывать нельзя');
+      target = Number.isInteger(msg.seat) ? msg.seat : g.hands.length === 2 ? 1 - seat : -1;
+      if (target < 0 || target >= g.hands.length || target === seat || !g.hands[target].length) throw new Error('Некого подглядывать');
+    } else if (kind === 'undo') {
+      at = room.snaps.map((x) => x.seat).lastIndexOf(seat); // откат к состоянию перед последним своим броском
       if (at < 0) throw new Error('Нечего отменять');
-      mine.undo -= 1;
-      room.game = room.snaps[at].game;
-      room.snaps = room.snaps.slice(0, at);
-      await this.commit(room);
-      return this.sendEach(() => ({ type: 'toast', text: `Отмена хода: ${user.name}` }));
     }
+    const paid = await this.bank('boost', { ref: this.gameRef(room), user: { id: user.id, name: user.name, photo: user.photo || '' }, kind });
+    try {
+      mine[kind] += 1;
+      if (kind === 'hint') {
+        mine.hintOn = true; // дальше действует до конца партии
+      } else if (kind === 'peek') {
+        ws.send(JSON.stringify({ type: 'peek', seat: target, cards: [...g.hands[target]], ms: PEEK_MS })); // карты видит только тот, кто подглядывает
+      } else {
+        room.game = room.snaps[at].game;
+        room.snaps = room.snaps.slice(0, at);
+        await this.commit(room);
+        return this.sendEach(() => ({ type: 'toast', text: `Отмена хода: ${user.name}` }));
+      }
+    } catch (e) {
+      mine[kind] -= 1;
+      await this.bank('boostRefund', { ref: this.gameRef(room), user: user.id, kind }).catch(() => {});
+      throw e;
+    }
+    ws.send(JSON.stringify({ type: 'toast', text: `${BOOST_LABEL[kind]}: −${(paid.price / 1e6).toFixed(2)} $` }));
     await this.ctx.storage.put('room', room); // без save(): таймер хода не сбрасываем
     this.broadcast(room);
   }
@@ -435,7 +479,7 @@ export class Room {
             type: 'state', ...viewFor(room.game, seat), players: people,
             timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS, round: room.round,
             ...(over && room.result ? { money: room.result } : {}),
-            perks: room.perks[user.id] || { ...PERKS, hintOn: false },
+            perks: this.perksView(room, user.id),
             ...(room.perks[user.id]?.hintOn ? { playable: playableCards(room.game, seat) } : {}),
             ready: over ? room.players.map((p) => room.ready.includes(p.id)) : [],
             readyLeft: over && room.readyUntil ? Math.max(0, room.readyUntil - Date.now()) : 0, readyMs: READY_MS,

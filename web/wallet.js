@@ -54,7 +54,7 @@ function showAgeGate(next) {
   };
 }
 
-const KIND = { deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш' };
+const KIND = { deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш', boost: 'Буст', boost_refund: 'Возврат буста' };
 const STATUS = { pending: 'ждём оплату', paid: 'зачислено', expired: 'истёк', processing: 'в обработке', review: 'на проверке', done: 'выплачено', failed: 'отказ, деньги возвращены', rejected: 'отклонено, деньги возвращены' };
 const when = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 

@@ -37,10 +37,10 @@ async function adminSummary() {
     <div class="stats">${tile('На кошельках', `${aUsd(s.walletUsdt)} $`, 'USDT')}${tile('Должны игрокам', `${aUsd(s.liabilities.total)} $`, `в ставках ${aUsd(s.liabilities.held)}`)}
       ${tile('Покрытие', `${aUsd(s.coverage)} $`, s.coverage >= 0 ? 'кошельки покрывают долги' : 'не хватает на кошельках!', s.coverage >= 0 ? 'good' : 'bad')}${tile('Чистая прибыль', `${aUsd(s.netProfit)} $`, `расходы кошельков ~${aUsd(s.estimatedCost)}`, 'good')}</div>
     <div class="panel"><h3>Кошельки</h3>${w('cryptobot')}${w('xrocket')}</div>
-    <div class="panel"><h3>Доход владельца</h3>${rev('rake', 'Комиссия с партий')}${rev('deposit_fee', 'Комиссия на пополнениях')}${rev('withdraw_fee', 'Комиссия на выводах')}<div class="li total"><div><b>Всего</b></div><em>${aUsd(s.revenueTotal)} $</em></div></div>
+    <div class="panel"><h3>Доход владельца</h3>${rev('rake', 'Комиссия с партий')}${rev('deposit_fee', 'Комиссия на пополнениях')}${rev('withdraw_fee', 'Комиссия на выводах')}${rev('boost', 'Продажа бустов')}<div class="li total"><div><b>Всего</b></div><em>${aUsd(s.revenueTotal)} $</em></div></div>
     <div class="stats">${tile('Игроков', s.users.total, `сутки: ${s.users.active24h} · новых ${s.users.new24h}`)}${tile('Партий', s.games.total, `платных ${s.games.paid} · бесплатных ${s.games.free}`)}
       ${tile('Оборот ставок', `${aUsd(s.games.turnover)} $`, `средний банк ${aUsd(s.games.avgPot)}`)}${tile('Пополнено', `${aUsd(s.deposits.sum)} $`, `${s.deposits.count} шт · ждут ${s.deposits.pending}`)}
-      ${tile('Выведено', `${aUsd(s.withdrawals.sum)} $`, `${s.withdrawals.count} шт`)}${tile('Ждут решения', s.withdrawals.review, `${aUsd(s.withdrawals.reviewSum)} $ · в обработке ${s.withdrawals.processing}`, s.withdrawals.review ? 'warn' : '')}</div>
+      ${tile('Выведено', `${aUsd(s.withdrawals.sum)} $`, `${s.withdrawals.count} шт`)}${tile('Бусты', `${aUsd(s.boosts.total)} $`, s.boosts.shareOfRake == null ? `за сутки ${aUsd(s.boosts.day)}` : `${s.boosts.shareOfRake}% от комиссии партий (по плану не больше 15–20%)`, s.boosts.shareOfRake > 20 ? 'warn' : '')}${tile('Ждут решения', s.withdrawals.review, `${aUsd(s.withdrawals.reviewSum)} $ · в обработке ${s.withdrawals.processing}`, s.withdrawals.review ? 'warn' : '')}</div>
     <div class="panel"><h3>Оборот за 14 дней</h3>${bars(s.series, 'turnover', '#4aa3ff')}<h3>Доход за 14 дней</h3>${bars(s.series, 'revenue', '#34c759')}<h3>Пополнения за 14 дней</h3>${bars(s.series, 'deposits', '#ffd84a')}</div>
     <div class="panel"><h3>Топ по обороту</h3>${s.top.map((u) => `<div class="li"><div><b>${esc(u.name || u.id)}</b><span>${u.games} партий · побед ${u.wins} · пополнил ${aUsd(u.deposited)}</span></div><em>${aUsd(u.turnover)} $</em></div>`).join('') || '<div class="muted pad">Пока нет партий</div>'}</div>
     <div class="panel"><h3>Журнал обращений к кошелькам</h3><div id="plog" class="muted pad">Загрузка…</div></div>`;
@@ -97,7 +97,14 @@ async function adminSettings() {
   const m = (x) => (x / 1e6).toString();
   const f = (id, label, val, step = 'any') => `<label class="fld"><span>${label}</span><input class="field" id="${id}" type="number" step="${step}" inputmode="decimal" value="${val}"></label>`;
   const pay = (n) => `<div class="pay"><b>${n} игрока</b>${cfg.payouts[n].map((p, i) => `<label><span>${i === n - 1 ? 'Победитель' : i === 0 ? 'Дурак' : `${n - i} место`}</span><input class="field" data-pay="${n}:${i}" type="number" step="any" value="${p}"></label>`).join('')}<em id="rake${n}"></em></div>`;
+  const B = cfg.boosts;
+  const tier = (t, i) => `<div class="tierrow"><b>T${i + 1}</b><label><span>банк до, $</span><input class="field" data-tier="${i}:upTo" type="number" step="any" value="${t.upTo == null ? '' : m(t.upTo)}" ${t.upTo == null ? 'placeholder="∞" disabled' : ''}></label>${['undo', 'hint', 'peek'].map((k) => `<label><span>${{ undo: 'откат', hint: 'подсветка', peek: 'подсмотр' }[k]}, $</span><input class="field" data-tier="${i}:${k}" type="number" step="any" value="${m(t[k])}"></label>`).join('')}</div>`;
+  const steps = (k, n, label) => `<div class="stepsrow"><b>${label}</b>${Array.from({ length: n }, (_, i) => `<input class="field" data-step="${k}:${i}" type="number" step="any" placeholder="—" value="${B.steps[k][i] ?? ''}">`).join('')}<em>% цены</em></div>`;
   $('aBody').innerHTML = `<div class="panel"><h3>Выплаты, % банка (остальное — вам)</h3>${[2, 3, 4].map(pay).join('')}</div>
+    <div class="panel"><h3>Бусты (платные, с баланса игрока)</h3><label class="sw"><input type="checkbox" id="boostsOn" ${B.enabled ? 'checked' : ''}><span>Бусты включены (на столах со ставкой)</span></label>
+      <p class="note">Цена зависит от банка стола (ставка × игроки). Меньше 1 $ — пропорционально ниже. Ступени: на какой раз за партию какой процент от цены; пустое поле — лимит на этом раз кончился. Цены партии фиксируются при её старте.</p>
+      ${B.tiers.map(tier).join('')}${steps('undo', 4, 'Откат')}${steps('hint', 2, 'Подсветка')}${steps('peek', 3, 'Подсмотр')}
+      <h3>Суточный предел трат на бусты, $</h3>${f('bd0', 'Столы T1–T2', m(B.daily[0]))}${f('bd1', 'Столы T3–T4', m(B.daily[1]))}${f('bd2', 'Столы T5 и выше', m(B.daily[2]))}</div>
     <div class="panel"><h3>Пополнение</h3>${f('dMin', 'Минимум, $', m(cfg.deposit.min))}${f('dMax', 'Максимум, $', m(cfg.deposit.max))}${f('dPct', 'Комиссия, %', cfg.deposit.feePct)}${f('dFix', 'Фикс. комиссия, $', m(cfg.deposit.feeFixed))}</div>
     <div class="panel"><h3>Вывод</h3>${f('wMin', 'Минимум, $', m(cfg.withdraw.min))}${f('wPct', 'Комиссия, %', cfg.withdraw.feePct)}${f('wFix', 'Фикс. комиссия, $', m(cfg.withdraw.feeFixed))}${f('wAuto', 'Автовыплата до, $', m(cfg.withdraw.autoLimit))}${f('wDay', 'Лимит в сутки, $', m(cfg.withdraw.dailyLimit))}${f('wTurn', 'Оборот для вывода, × от пополнений', cfg.turnoverRatio)}</div>
     <div class="panel"><h3>Ставки</h3>${f('sMin', 'Минимальная, $', m(cfg.minStake))}${f('sMax', 'Максимальная, $', m(cfg.maxStake))}</div>
@@ -120,6 +127,15 @@ async function adminSettings() {
       providerCost: Object.fromEntries(['cryptobot', 'xrocket'].map((p) => [p, { depositPct: v(`${p}Dep`), withdrawFixed: micro(`${p}Out`) }])),
       providers: { cryptobot: { enabled: $('cryptobotOn').checked }, xrocket: { enabled: $('xrocketOn').checked } },
       maintenance: $('maint').checked,
+      boosts: {
+        enabled: $('boostsOn').checked,
+        tiers: B.tiers.map((_, i) => {
+          const g = (k) => document.querySelector(`[data-tier="${i}:${k}"]`);
+          return { upTo: i === B.tiers.length - 1 ? null : Math.round(Number(g('upTo').value) * 1e6), undo: Math.round(Number(g('undo').value) * 1e6), hint: Math.round(Number(g('hint').value) * 1e6), peek: Math.round(Number(g('peek').value) * 1e6) };
+        }),
+        steps: Object.fromEntries(['undo', 'hint', 'peek'].map((k) => [k, [...document.querySelectorAll(`[data-step^="${k}:"]`)].map((i) => i.value).filter((x) => x !== '').map(Number)])),
+        daily: [micro('bd0'), micro('bd1'), micro('bd2')],
+      },
     };
     try {
       await api('admin/settings', { patch });

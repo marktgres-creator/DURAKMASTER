@@ -1,6 +1,6 @@
 // Банк: единственный Durable Object с балансами игроков. Все операции с деньгами идут через него и выполняются
 // атомарно (одна транзакция SQLite, без await внутри), поэтому баланс не уйдёт в минус и деньги не задвоятся.
-import { DEFAULTS, MICRO, calcFee, fmt, splitPot, validPayouts } from './money.js';
+import { DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts } from './money.js';
 import { makeProviders, signatureOk, ProviderError, secretNames } from './pay.js';
 
 class Fail extends Error {
@@ -29,6 +29,9 @@ const SCHEMA = [
     status TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', done INTEGER)`,
   `CREATE TABLE IF NOT EXISTS games (ref TEXT PRIMARY KEY, ts INTEGER NOT NULL, n INTEGER NOT NULL, stake INTEGER NOT NULL, pot INTEGER NOT NULL, rake INTEGER NOT NULL, result TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS revenue (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL, ref TEXT NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS quotes (ref TEXT PRIMARY KEY, data TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ref TEXT NOT NULL, user INTEGER NOT NULL, kind TEXT NOT NULL, price INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS boosts_user ON boosts (user, ts)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS plog (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, provider TEXT NOT NULL, op TEXT NOT NULL, ok INTEGER NOT NULL, info TEXT NOT NULL DEFAULT '')`,
 ];
@@ -136,6 +139,9 @@ export class Bank {
       case 'release': return this.release(b);
       case 'settle': return this.settle(b);
       case 'profile': return this.profile(b.id);
+      case 'boostQuote': return this.boostQuote(b);
+      case 'boost': return this.boost(b);
+      case 'boostRefund': return this.boostRefund(b);
       case 'deposit': return this.deposit(b);
       case 'depositCheck': return this.depositCheck(b);
       case 'withdraw': return this.withdraw(b);
@@ -269,6 +275,56 @@ export class Bank {
       const result = { pot, rake, payouts: prize };
       this.run('INSERT INTO games (ref, ts, n, stake, pot, rake, result) VALUES (?, ?, ?, ?, ?, ?, ?)', ref, Date.now(), n, n ? Math.round(pot / n) : 0, pot, rake, JSON.stringify(result));
       return result;
+    });
+  }
+
+  // ---- бусты ----
+  // Цены на партию фиксируются один раз при её начале: игрок платит ровно то, что видел на кнопке, даже если владелец потом поменяет прайс.
+  boostQuote({ ref, pot }) {
+    const row = this.one('SELECT data FROM quotes WHERE ref = ?', ref);
+    if (row) return JSON.parse(row.data);
+    const cfg = this.cfg().boosts;
+    const q = cfg.enabled && pot > 0 ? { enabled: true, ...boostPrices(pot, cfg) } : { enabled: false, tier: -1, prices: { undo: [], hint: [], peek: [] } };
+    this.run('INSERT INTO quotes (ref, data) VALUES (?, ?)', ref, JSON.stringify(q));
+    return q;
+  }
+
+  // Покупка буста: цена зависит от того, который раз за партию его берут; есть суточный предел трат. Деньги списываются с баланса и не возвращаются.
+  boost({ ref, user, kind }) {
+    if (!BOOST_KINDS.includes(kind)) fail('Неизвестный буст');
+    const cfg = this.cfg();
+    this.touch(user);
+    return this.tx(() => {
+      const qrow = this.one('SELECT data FROM quotes WHERE ref = ?', ref);
+      const q = qrow ? JSON.parse(qrow.data) : null;
+      if (!q?.enabled || !cfg.boosts.enabled) fail('Бусты сейчас недоступны', 'boosts');
+      const used = this.one('SELECT COUNT(*) AS c FROM boosts WHERE ref = ? AND user = ? AND kind = ?', ref, user.id, kind).c;
+      const price = q.prices[kind][used];
+      if (price === undefined) fail('Лимит этого буста в партии исчерпан', 'limit');
+      const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
+      if (u.banned) fail('Аккаунт заблокирован', 'banned');
+      const spent = this.one('SELECT COALESCE(SUM(price), 0) AS s FROM boosts WHERE user = ? AND ts > ?', user.id, Date.now() - DAY).s;
+      const cap = dailyBoostCap(q.tier, cfg.boosts);
+      if (spent + price > cap) fail(`Суточный лимит трат на бусты ${fmt(cap)} $`, 'daily');
+      if (u.balance < price) fail(`Недостаточно средств: буст стоит ${fmt(price)} $, на балансе ${fmt(u.balance)} $`, 'funds');
+      this.run('UPDATE users SET balance = balance - ? WHERE id = ?', price, user.id);
+      this.run('INSERT INTO boosts (ts, ref, user, kind, price) VALUES (?, ?, ?, ?, ?)', Date.now(), ref, user.id, kind, price);
+      this.logTx(user.id, 'boost', -price, ref);
+      this.income('boost', price, ref);
+      return { price, used: used + 1 };
+    });
+  }
+
+  // Только если после оплаты эффект не удалось применить: возвращаем последнюю покупку.
+  boostRefund({ ref, user, kind }) {
+    return this.tx(() => {
+      const b = this.one('SELECT id, price FROM boosts WHERE ref = ? AND user = ? AND kind = ? ORDER BY id DESC LIMIT 1', ref, user, kind);
+      if (!b) return { ok: true, refunded: 0 };
+      this.run('DELETE FROM boosts WHERE id = ?', b.id);
+      this.run('UPDATE users SET balance = balance + ? WHERE id = ?', b.price, user);
+      this.run('INSERT INTO revenue (ts, kind, amount, ref) VALUES (?, ?, ?, ?)', Date.now(), 'boost', -b.price, ref);
+      this.logTx(user, 'boost_refund', b.price, ref);
+      return { ok: true, refunded: b.price };
     });
   }
 
@@ -505,10 +561,20 @@ export class Bank {
       users: { total: liab.users, adults: liab.adults, banned: liab.banned, active24h: this.one('SELECT COUNT(*) AS c FROM users WHERE last_seen > ?', now - DAY).c, new24h: this.one('SELECT COUNT(*) AS c FROM users WHERE created > ?', now - DAY).c },
       games: { ...g, free: g.total - g.paid, avgPot: g.paid ? Math.round(g.turnover / g.paid) : 0 },
       deposits: dep, withdrawals: wd,
+      boosts: this.boostStats(revenue.rake?.total || 0),
       series: Object.values(series).sort((a, b) => a.day.localeCompare(b.day)),
       top: this.all('SELECT id, name, games, wins, turnover, won, deposited, withdrawn, balance FROM users WHERE games > 0 ORDER BY turnover DESC LIMIT 10'),
       cfg,
     };
+  }
+
+  // Бусты: сколько продано и какую долю от комиссии с партий они составляют (по вашему плану — не больше 15–20%).
+  boostStats(rake) {
+    const byKind = {};
+    for (const r of this.all('SELECT kind, COUNT(*) AS count, COALESCE(SUM(price), 0) AS sum FROM boosts GROUP BY kind')) byKind[r.kind] = { count: r.count, sum: r.sum };
+    const total = Object.values(byKind).reduce((a, r) => a + r.sum, 0);
+    const day = this.one('SELECT COALESCE(SUM(price), 0) AS s FROM boosts WHERE ts > ?', Date.now() - DAY).s;
+    return { byKind, total, day, shareOfRake: rake ? Math.round((total / rake) * 1000) / 10 : null };
   }
 
   users({ q = '', limit = 30 }) {
@@ -541,6 +607,7 @@ export class Bank {
     const next = merge(cur, patch || {});
     const num = (x, lo = 0) => typeof x === 'number' && Number.isFinite(x) && x >= lo;
     if (!validPayouts(next.payouts)) fail('Таблица выплат неверна: суммы не больше 100%, места не убывают к победителю');
+    if (!validBoosts(next.boosts)) fail('Цены бустов неверны: границы банка растут, последняя пустая, цены и шаги не отрицательные');
     const ok = num(next.minStake, 10_000) && num(next.maxStake, next.minStake) && num(next.turnoverRatio)
       && num(next.deposit.min, 1) && num(next.deposit.max, next.deposit.min) && num(next.deposit.feePct) && next.deposit.feePct < 50 && num(next.deposit.feeFixed)
       && num(next.withdraw.min, 1) && num(next.withdraw.feePct) && next.withdraw.feePct < 50 && num(next.withdraw.feeFixed) && num(next.withdraw.autoLimit) && num(next.withdraw.dailyLimit);
