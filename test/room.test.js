@@ -349,6 +349,7 @@ test('подсмотр: 0.40 и 0.80, два раза за партию, кар�
   const t = harness(true);
   [1, 2, 3].forEach((id) => t.give(id, 20));
   const [x, y, z] = [await t.join(1, { seats: 3, stake: $$(1) }), await t.join(2), await t.join(3)];
+  await rig(t, [['6S', '9C'], ['7S', 'AC'], ['8D', 'KC']]); // первым ходит игрок 1: подглядывать можно только на своём ходу
   await t.say(x, { type: 'perk', name: 'peek', seat: 0 });
   assert.equal(t.last(x, 'error').message, 'Некого подглядывать');
   assert.equal(spent(t, 1), 0, 'себя подглядывать нельзя, денег не взяли');

@@ -435,3 +435,12 @@ body { background: #1d4478; }
 .stepsrow b { width: 84px; font-size: 13px; color: #fff; }
 .stepsrow .field { flex: 1; min-width: 0; margin: 0; padding: 8px 6px; font-size: 14px; text-align: center; }
 .stepsrow em { font-style: normal; white-space: nowrap; }
+
+/* цена буста — под значком внутри кнопки, чтобы не перекрывать соседние кнопки */
+#bar .spacer { width: 72px; }
+.perk { flex-direction: column; justify-content: center; gap: 2px; width: clamp(34px, 10.8vw, 44px); height: 56px; padding: 4px 0 3px; }
+.perk svg { width: 27px; height: 27px; flex: none; }
+.perk .uses { position: static; min-width: 0; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none; color: #d4182c; font: 800 11px/1 system-ui, sans-serif; letter-spacing: -.2px; }
+.perk:disabled .uses { background: none; color: #8794a8; }
+.perk.on .uses { background: none; color: #1f9d55; font-size: 13px; }
+.perk.nopay .uses { background: none; color: #6b7a90; }
