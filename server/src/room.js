@@ -10,6 +10,9 @@ const fresh = () => ({ undo: 0, hint: 0, peek: 0, hintOn: false });
 const BOOST_LABEL = { undo: 'Откат хода', hint: 'Подсветка ходов', peek: 'Подсмотр карт' };
 const SNAPS_KEEP = 40; // сколько последних своих бросков можно откатить
 export const PEEK_MS = 6000; // сколько секунд видно подсмотренные карты
+// Снимок относится к той же раздаче, что и текущая партия. Старые снимки без номера раздачи сверяем по картам в колоде:
+// после добора колода короче, а внутри раздачи она не меняется.
+const sameBout = (snap, g) => (snap.bout || 0) === (g.bout || 0) && snap.deck.length === g.deck.length && snap.discarded === g.discarded;
 const CHAT_KEEP = 40;
 const CHAT_MAX = 200;
 const COOLDOWN = { chat: 700, react: 120 }; // реакциями можно спамить, мы лишь отсекаем автокликеры
@@ -332,6 +335,8 @@ export class Room {
         const next = apply(room.game, seat, msg);
         if (['attack', 'defend', 'transfer'].includes(msg.type)) room.snaps = [...room.snaps, { seat, game: room.game }].slice(-SNAPS_KEEP);
         room.game = next;
+        // раздача закончилась (бито или взял, карты добраны): откатывать в прошлую раздачу нельзя
+        room.snaps = room.snaps.filter((s) => sameBout(s.game, next));
       }
       await this.commit(room);
     } catch (e) {
@@ -397,6 +402,7 @@ export class Room {
       target = Number.isInteger(msg.seat) ? msg.seat : g.hands.length === 2 ? 1 - seat : -1;
       if (target < 0 || target >= g.hands.length || target === seat || !g.hands[target].length) throw new Error('Некого подглядывать');
     } else if (kind === 'undo') {
+      room.snaps = room.snaps.filter((s) => sameBout(s.game, g)); // только текущая раздача
       at = room.snaps.map((x) => x.seat).lastIndexOf(seat); // откат к состоянию перед последним своим броском
       if (at < 0) throw new Error('Нечего отменять');
     }

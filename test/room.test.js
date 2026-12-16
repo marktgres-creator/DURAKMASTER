@@ -316,6 +316,47 @@ test('откат хода: платный, цена растёт 100% → 160% �
   assert.equal(h.money(2).balance, $$(19), 'у соперника с откатом ничего не списалось');
 });
 
+test('откат хода работает только в текущей раздаче: после «бито» или «беру» в прошлую раздачу не вернуться', async () => {
+  const { h, ws: [a, b] } = await paidTable();
+  const deck = ['QS', 'QH', 'JS', 'JH', '9D', '9H'];
+  await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']], { deck });
+  await h.say(a, { type: 'attack', card: '6S' });
+  await h.say(b, { type: 'defend', card: '7S', target: '6S' });
+  await h.say(a, { type: 'done' }); // бито: раздача закончилась, карты добраны
+  let g = h.last(a, 'state');
+  assert.equal(g.table.length, 0);
+  assert.ok(g.deckCount < deck.length, 'был добор');
+  const money0 = h.money(1).balance;
+  await h.say(a, { type: 'perk', name: 'undo' });
+  assert.equal(h.last(a, 'error').message, 'Нечего отменять');
+  assert.equal(h.money(1).balance, money0, 'за отказ деньги не списаны');
+  assert.deepEqual(h.last(a, 'state').table, [], 'прошлая раздача не вернулась');
+
+  // в новой раздаче откат снова работает, но только до её начала
+  const room = await h.room.load();
+  const atk = room.game.attacker;
+  const atkWs = atk === 0 ? a : b;
+  const card = room.game.hands[atk][0];
+  await h.say(atkWs, { type: 'attack', card });
+  await h.say(atkWs, { type: 'perk', name: 'undo' });
+  g = h.last(atkWs, 'state');
+  assert.deepEqual(g.table, [], 'отменён ход новой раздачи');
+  assert.ok(g.hand.includes(card));
+  assert.equal(g.deckCount, h.last(a, 'state').deckCount);
+
+  // «беру» тоже закрывает раздачу
+  const r2 = await h.room.load();
+  const at2 = r2.game.attacker;
+  const w2 = at2 === 0 ? a : b;
+  const d2 = at2 === 0 ? b : a;
+  await h.say(w2, { type: 'attack', card: r2.game.hands[at2][0] });
+  await h.say(d2, { type: 'take' });
+  await h.say(w2, { type: 'done' });
+  assert.equal(h.last(w2, 'state').table.length, 0);
+  await h.say(w2, { type: 'perk', name: 'undo' });
+  assert.match(h.last(w2, 'error').message, /Нечего отменять|Лимит/);
+});
+
 test('откат, подсмотр: условия проверяются до списания денег', async () => {
   const { h, ws: [a, b] } = await paidTable();
   await rig(h, [['6S', '9C', 'KD'], ['7S', 'AC', '8D']]);
