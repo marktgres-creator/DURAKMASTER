@@ -13,9 +13,46 @@ async function api(path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const json = await res.json().catch(() => ({ error: 'Нет связи с сервером' }));
-  if (!res.ok || json.error) throw new Error(json.error || 'Ошибка запроса');
+  if (!res.ok || json.error) throw Object.assign(new Error(json.error || 'Ошибка запроса'), { code: json.code });
   return json;
 }
+
+// Админские запросы: если сервер просит код подтверждения, спрашиваем его и повторяем запрос.
+async function adminApi(path, body = {}) {
+  try {
+    return await api(`admin/${path}`, body);
+  } catch (e) {
+    if (e.code !== 'need_code' && e.code !== 'bad_code') throw e;
+    const code = await askCode(e.message);
+    if (!code) throw new Error('Отменено');
+    return adminApi(path, { ...body, code });
+  }
+}
+
+// Окно для кода из бота (или любого короткого текста). Возвращает введённое или null.
+function askCode(message, { placeholder = '6 цифр из бота', numeric = true, value = '' } = {}) {
+  return new Promise((done) => {
+    document.getElementById('codeModal')?.remove();
+    const m = document.createElement('div');
+    m.id = 'codeModal';
+    m.className = 'modal';
+    m.innerHTML = `<div class="card ask"><p></p><input class="field" ${numeric ? 'inputmode="numeric" maxlength="6"' : 'maxlength="300"'} autocomplete="one-time-code"><div class="row2"><button class="big ghost" data-x>Отмена</button><button class="big" data-ok>Готово</button></div></div>`;
+    m.querySelector('p').textContent = message;
+    const input = m.querySelector('input');
+    input.placeholder = placeholder;
+    input.value = value;
+    const close = (v) => { m.remove(); done(v); };
+    m.querySelector('[data-x]').onclick = () => close(null);
+    m.querySelector('[data-ok]').onclick = () => close(input.value.trim() || null);
+    input.onkeydown = (e) => { if (e.key === 'Enter') close(input.value.trim() || null); };
+    document.body.append(m);
+    setTimeout(() => input.focus(), 50);
+  });
+}
+const askText = (message, placeholder = '', value = '') => askCode(message, { placeholder, numeric: false, value });
+
+const botLink = () => (wallet?.bot ? `https://t.me/${wallet.bot}` : '');
+const openBot = () => { if (botLink()) window.Telegram.WebApp.openTelegramLink(botLink()); };
 
 function paintBalance() {
   document.querySelectorAll('[data-balance]').forEach((el) => { el.textContent = wallet ? `${money(wallet.balance)} $` : '— $'; });
@@ -54,7 +91,7 @@ function showAgeGate(next) {
   };
 }
 
-const KIND = { deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш', boost: 'Буст', boost_refund: 'Возврат буста', admin_debit: 'Списание администрацией', admin_credit: 'Начисление от администрации' };
+const KIND = { promo: 'Бонус по промокоду', deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш', boost: 'Буст', boost_refund: 'Возврат буста', admin_debit: 'Списание администрацией', admin_credit: 'Начисление от администрации' };
 const STATUS = { pending: 'ждём оплату', paid: 'зачислено', expired: 'истёк', processing: 'в обработке', review: 'на проверке', done: 'выплачено', failed: 'отказ, деньги возвращены', rejected: 'отклонено, деньги возвращены' };
 const when = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
@@ -66,6 +103,7 @@ async function showWallet(notice = '') {
   $('wOut').onclick = showWithdraw;
   if (!(await loadWallet())) return void (document.querySelector('#screen .err').textContent = 'Кошелёк недоступен. Попробуйте позже.');
   $('wHeld').textContent = wallet.held ? `в ставках: ${money(wallet.held)} $` : '';
+  if (wallet.block) $('wNote').insertAdjacentHTML('beforebegin', `<div class="banner bad">${esc(wallet.block)}</div>`);
   let hist = { tx: [], deposits: [], withdrawals: [] };
   try { hist = await api('history'); } catch { /* без истории */ }
   const rows = [
@@ -73,7 +111,24 @@ async function showWallet(notice = '') {
     ...hist.withdrawals.filter((w) => ['processing', 'review'].includes(w.status)).map((w) => `<div class="li"><div><b>Вывод ${money(w.amount)} $</b><span>${STATUS[w.status]}${w.note ? ` · ${esc(w.note)}` : ''}</span></div></div>`),
   ].join('');
   const tx = hist.tx.map((t) => `<div class="li"><div><b>${KIND[t.kind] || t.kind}</b><span>${when(t.ts)}</span></div><em class="${t.amount >= 0 ? 'plus' : 'minus'}">${t.amount >= 0 ? '+' : '−'}${money(Math.abs(t.amount))} $</em></div>`).join('');
-  $('wBody').innerHTML = `${rows ? `<div class="panel"><h3>В ожидании</h3>${rows}</div>` : ''}<div class="panel"><h3>История</h3>${tx || '<div class="muted pad">Пока пусто</div>'}</div>`;
+  const KYC_LABEL = { none: 'не пройдена', pending: 'документы на проверке', approved: 'пройдена ✓', rejected: 'отклонена', more: 'нужны ещё документы' };
+  const promoOn = wallet.cfg?.features?.promo !== false;
+  $('wBody').innerHTML = `${rows ? `<div class="panel"><h3>В ожидании</h3>${rows}</div>` : ''}
+    ${promoOn ? '<div class="panel"><h3>Промокод</h3><div class="say promo"><input id="promoIn" maxlength="24" placeholder="Введите промокод" autocomplete="off"><button type="button" class="mini add" id="promoGo">Активировать</button></div><div class="err" id="promoErr"></div></div>' : ''}
+    <div class="panel"><h3>Верификация</h3><div class="li"><div><b>${KYC_LABEL[wallet.kyc] || wallet.kyc}</b><span>${wallet.cfg?.kycOver ? `нужна для вывода от ${money(wallet.cfg.kycOver)} $` : 'нужна по запросу поддержки'}${wallet.kycNote ? ` · ${esc(wallet.kycNote)}` : ''}</span></div>${wallet.kyc !== 'approved' && wallet.bot ? '<button class="mini add" id="kycGo">Пройти</button>' : ''}</div></div>
+    <div class="panel"><h3>История</h3>${tx || '<div class="muted pad">Пока пусто</div>'}</div>`;
+  if ($('kycGo')) $('kycGo').onclick = () => window.Telegram.WebApp.showAlert ? window.Telegram.WebApp.showAlert('Откроется чат с ботом. Пришлите туда фото паспорта (разворот с фото) и селфи с паспортом в руке — поддержка проверит и ответит там же.', openBot) : openBot();
+  if ($('promoGo')) {
+    $('promoGo').onclick = async () => {
+      try {
+        const r = await api('promo', { code: $('promoIn').value });
+        await loadWallet();
+        showWallet(`Бонус ${money(r.amount)} $ зачислен`);
+      } catch (e) {
+        $('promoErr').textContent = e.message;
+      }
+    };
+  }
   document.querySelectorAll('[data-check]').forEach((b) => { b.onclick = () => checkDeposit(b.dataset.check, true); });
 }
 

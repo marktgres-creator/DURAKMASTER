@@ -55,7 +55,7 @@ const KYC_TEXT = { approved: '✅ Верификация пройдена. Сп�
 
 // Какие роли нужны для операций админки (владелец может всё).
 export const OP_ROLE = {
-  'a.summary': null, 'a.users': 'players', 'a.user': 'players', 'a.withdrawals': 'withdrawals', 'a.withdrawal': 'withdrawals', 'a.settings': 'settings', 'a.ban': 'players',
+  'a.summary': null, 'a.badges': null, 'a.users': 'players', 'a.user': 'players', 'a.withdrawals': 'withdrawals', 'a.withdrawal': 'withdrawals', 'a.settings': 'settings', 'a.ban': 'players',
   'a.probe': 'money', 'a.plog': 'money', 'a.credit': 'money', 'a.adjust': 'money', 'a.topup': 'money', 'a.topups': 'money', 'a.topupCheck': 'money',
   'a.broadcast': 'settings', 'a.broadcastStatus': 'settings', 'a.broadcastCancel': 'settings',
   'a.audit': 'settings', 'a.alerts': 'players', 'a.alertResolve': 'players', 'a.userEdit': 'players', 'a.kyc': 'players', 'a.sanction': 'players', 'a.flag': 'players',

@@ -93,6 +93,7 @@ function hallRow(m) {
   row.querySelector('b').textContent = m.mine ? 'Вы' : m.name;
   row.querySelector('p').textContent = m.text;
   if (hall.admin && !m.mine) row.onclick = () => moderate(m);
+  else if (!m.mine && !m.admin) row.onclick = () => reportMsg(m);
   return row;
 }
 
@@ -127,6 +128,14 @@ function moderate(m) {
   if (tgApp.showPopup) {
     tgApp.showPopup({ title: m.name, message: m.text.slice(0, 120), buttons: [{ id: 'del', type: 'destructive', text: 'Удалить' }, { id: 'm60', type: 'default', text: 'Тишина 1 час' }, { id: 'm1440', type: 'default', text: 'Тишина сутки' }] }, act);
   } else if (confirm(`Удалить сообщение «${m.text.slice(0, 60)}»?`)) act('del');
+}
+
+// Игроку по нажатию на чужое сообщение: пожаловаться.
+function reportMsg(m) {
+  const tgApp = window.Telegram.WebApp;
+  const go = (reason) => reason && hall.ws?.send(JSON.stringify({ type: 'report', id: m.id, reason }));
+  if (tgApp.showPopup) tgApp.showPopup({ title: 'Пожаловаться?', message: `${m.name}: ${m.text.slice(0, 100)}`, buttons: [{ id: 'abuse', type: 'destructive', text: 'Оскорбление' }, { id: 'spam', type: 'default', text: 'Спам' }, { type: 'cancel' }] }, go);
+  else go(confirm('Пожаловаться на это сообщение?') ? 'abuse' : null);
 }
 
 function showHall() {

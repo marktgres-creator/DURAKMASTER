@@ -55,7 +55,7 @@ const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === n
 
 // Админские пути → операции банка (+ перевод сумм из долларов в микродоллары).
 const ADMIN = {
-  summary: ['a.summary'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
+  summary: ['a.summary'], badges: ['a.badges'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
   withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || '') })],
   settings: ['a.settings'], ban: ['a.ban', (b) => ({ id: Number(b.id), banned: !!b.banned })], probe: ['a.probe'], plog: ['a.plog'], credit: ['a.credit', (b) => ({ id: String(b.id) })],
   adjust: ['a.adjust', (b) => ({ id: Number(b.id), dir: String(b.dir), amount: money(b.amount), all: b.all === true, note: String(b.note || '') })],

@@ -193,6 +193,11 @@ export class Bank {
       case 'a.recon': return this.recon();
       case 'a.kill': return this.kill(b);
       case 'a.counts': return { counts: this.counts() };
+      case 'a.badges': return {
+        alerts: this.one("SELECT COUNT(*) AS c FROM alerts WHERE status = 'open'").c, review: this.one("SELECT COUNT(*) AS c FROM withdrawals WHERE status IN ('review', 'processing')").c,
+        tickets: this.one("SELECT COUNT(*) AS c FROM tickets WHERE status = 'open'").c, complaints: this.one("SELECT COUNT(*) AS c FROM complaints WHERE status = 'open'").c,
+        kyc: this.one("SELECT COUNT(*) AS c FROM users WHERE kyc = 'pending'").c, kill: this.cfg().kill,
+      };
       case 'a.wipe': return this.wipe(b);
       case 'a.userWipe': return this.userWipe(b);
       case 'a.export': return this.exportData(b);

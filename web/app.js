@@ -418,6 +418,12 @@ function showMenu() {
     <div class="duo"><button class="card2" id="find">${ICON.find}<b>Найти стол</b><em id="openCount">Открытые столы</em></button><button class="card2" id="create">${ICON.plus}<b>Создать стол</b><em>Свои правила и ставка</em></button></div>
     <div class="panel" id="preview" hidden><div class="ph3"><h3>Сейчас ждут игроков</h3><button class="link" id="allTables">Все ${ICON.chevron}</button></div><div id="previewList"></div></div>
     <div id="news"></div><div class="err"></div>`, 'home');
+  const banner = () => {
+    const why = wallet?.cfg?.kill?.on ? `⛔ Игра временно остановлена${wallet.cfg.kill.reason ? `: ${wallet.cfg.kill.reason}` : ''}` : wallet?.block || '';
+    $('homeBanner')?.remove();
+    if (why && $('quick')) $('quick').insertAdjacentHTML('beforebegin', `<div class="banner bad" id="homeBanner">${esc(why)}</div>`);
+  };
+  banner();
   $('find').onclick = showFind;
   $('create').onclick = showSettings;
   $('quick').onclick = quickGame;
@@ -435,6 +441,7 @@ function showMenu() {
     if (screenEl.dataset.tab !== 'home') return;
     if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
     if (wallet?.admin && $('adm')) $('adm').hidden = false;
+    banner();
     if (wallet?.stats && $('whoSub')) $('whoSub').textContent = wallet.stats.games ? `Партий: ${wallet.stats.games} · побед: ${wallet.stats.wins}` : 'Первая партия впереди';
     paintNews();
   });
@@ -473,10 +480,12 @@ async function showProfile() {
         <div class="kv"><span>Был дураком</span><b>${st.losses}</b><span>Ничьих</span><b>${st.draws}</b><span>Лучший выигрыш</span><b>${st.best ? `+${money(st.best)} $` : '—'}</b><span>Оборот ставок</span><b>${money(st.turnover || 0)} $</b></div></div>
       <div class="panel menu">
         <button class="row" id="pHist">${ICON.history}<span>История операций</span>${ICON.chevron}</button>
+        ${wallet?.bot ? `<button class="row" id="pHelp">${IC('<path d="M4 13a8 8 0 1 1 16 0v4a2 2 0 0 1-2 2h-2v-6h4M4 13v4a2 2 0 0 0 2 2h2v-6H4"/>')}<span>Поддержка<em>Ответим в чате с ботом</em></span>${ICON.chevron}</button>` : ''}
         ${ch ? `<button class="row" id="pChan">${ICON.news}<span>${esc(ch.title || 'Наш канал')}</span>${ICON.chevron}</button>` : ''}
         ${wallet?.admin ? `<button class="row" id="pAdm">${ICON.admin}<span>Админка</span>${ICON.chevron}</button>` : ''}
       </div><div class="err"></div>`, 'me');
     $('pHist').onclick = () => showWallet();
+    if ($('pHelp')) $('pHelp').onclick = openBot;
     if ($('pChan')) $('pChan').onclick = () => tg.openTelegramLink(ch.url);
     if ($('pAdm')) $('pAdm').onclick = () => showAdmin();
   };
@@ -522,8 +531,16 @@ function showProfileCard(p) {
   const since = p.since ? new Date(p.since).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) : '';
   wrap.innerHTML = `<div class="card"><button class="x" aria-label="Закрыть">×</button><div class="bigpic">${photoOf(p)}</div><h2>${esc(p.name || 'Игрок')}</h2>${since ? `<div class="muted">в игре с ${since}</div>` : ''}
     <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>доля побед</span></div></div>
-    <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b></div></div>`;
+    <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b></div>
+    ${Number.isInteger(p.seat) && state && p.seat !== state.you ? '<button class="big ghost slim" id="reportBtn">Пожаловаться</button>' : ''}</div>`;
   document.body.append(wrap);
+  if ($('reportBtn')) {
+    $('reportBtn').onclick = () => {
+      const go = (reason) => { if (reason) { send({ type: 'report', seat: p.seat, reason }); wrap.remove(); } };
+      if (tg.showPopup) tg.showPopup({ title: 'Жалоба', message: `На что пожаловаться (${p.name || 'игрок'})?`, buttons: [{ id: 'abuse', type: 'default', text: 'Оскорбления' }, { id: 'cheat', type: 'default', text: 'Нечестная игра' }, { id: 'spam', type: 'default', text: 'Спам' }] }, go);
+      else go(confirm('Отправить жалобу на этого игрока?') ? 'abuse' : null);
+    };
+  }
   wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('.x')) wrap.remove(); };
 }
 
@@ -1119,7 +1136,7 @@ function renderHint() {
 
 function render() {
   const s = state;
-  $('status').textContent = peekPick ? 'Выберите, чьи карты подсмотреть' : statusText();
+  $('status').textContent = s.paused ? `⏸ Стол на паузе: ${s.paused}` : peekPick ? 'Выберите, чьи карты подсмотреть' : statusText();
   renderAvatars();
   renderHint();
   renderPerks();
@@ -1131,6 +1148,7 @@ function render() {
     actions.push(button('Пригласить', invite));
   } else if (s.over) {
     if (!s.players[s.you]?.gone && s.readyLeft) actions.push(s.ready[s.you] ? button('Ждём…', null, true) : button('Играть', () => send({ type: 'ready' })));
+    if (s.fair?.seed) actions.push(button('🔒 Проверить раздачу', () => showFairCheck(s.fair, s)));
   } else if (isDefender()) {
     if (selected && canTransfer(selected)) actions.push(button('Перевести', () => send({ type: 'transfer', card: selected })));
     if (!s.taking && open) actions.push(button('Беру', () => send({ type: 'take' })));
