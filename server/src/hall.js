@@ -1,7 +1,7 @@
 // Общий чат вне столов: один Durable Object на всех, соединения через WebSocket (с гибернацией).
 // Telegram-идентификаторы другим игрокам не отдаём; владелец модерирует по номеру сообщения.
 import { verifyInitData } from './auth.js';
-import { missingChannels } from './tg.js';
+import { missingChannels, maskBad } from './tg.js';
 
 export const HALL_KEEP = 100; // сколько последних сообщений помним
 export const HALL_MAX = 300; // длина сообщения
@@ -34,6 +34,14 @@ export class Hall {
     if (!b) return null;
     const res = await b.get(b.idFromName('main')).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op, ...args }) });
     return res.json();
+  }
+
+  // Запрещённые слова и флаг чата: из банка не чаще раза в 30 секунд.
+  async live() {
+    if (this.cfgCache && Date.now() - this.cfgCache.at < 30_000) return this.cfgCache.data;
+    const data = (await this.bank('pubCfg').catch(() => null)) || this.cfgCache?.data || {};
+    this.cfgCache = { at: Date.now(), data };
+    return data;
   }
 
   isAdmin(user) {
@@ -89,6 +97,7 @@ export class Hall {
       const user = ws.deserializeAttachment();
       if (!user) throw new Error('Нет авторизации');
       if (msg.type === 'say') return await this.say(ws, user, msg.text);
+      if (msg.type === 'report') return await this.report(ws, user, msg);
       if (!this.isAdmin(user)) throw new Error('Нет доступа');
       if (msg.type === 'del') return await this.remove(msg.id);
       if (msg.type === 'mute') return await this.mute(ws, msg.id, msg.minutes);
@@ -104,7 +113,8 @@ export class Hall {
     if (!user) throw new Error('Откройте игру через Telegram');
     if (!this.isAdmin(user)) {
       const gate = await this.bank('gate', { user }).catch(() => null);
-      if (gate?.banned) throw new Error('Аккаунт заблокирован');
+      if (gate?.banned) throw new Error(gate.block || 'Аккаунт заблокирован');
+      if (gate?.features?.chat === false) throw new Error('Общий чат временно выключен');
       const sub = gate?.subscribe;
       if (sub?.required && sub.channels?.length) {
         const missing = await missingChannels(this.env, user.id, sub.channels);
@@ -119,9 +129,11 @@ export class Hall {
 
   async say(ws, user, text) {
     if (typeof text !== 'string') throw new Error('Пустое сообщение');
-    const clean = text.replace(/\s+/g, ' ').trim().slice(0, HALL_MAX);
-    if (!clean) return;
     const admin = this.isAdmin(user);
+    const cfg = await this.live();
+    if (!admin && cfg.features?.chat === false) throw new Error('Общий чат временно выключен');
+    const clean = maskBad(text.replace(/\s+/g, ' ').trim().slice(0, HALL_MAX), cfg.badWords);
+    if (!clean) return;
     if (!admin) {
       const mutes = (await this.ctx.storage.get('mutes')) || {};
       if (mutes[user.id] > Date.now()) throw new Error(`Вы не можете писать в чат до ${new Date(mutes[user.id]).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} (МСК)`);
@@ -137,6 +149,15 @@ export class Hall {
     await this.ctx.storage.put('seq', seq);
     await this.ctx.storage.put('log', log.slice(-HALL_KEEP));
     this.everyone((viewer) => ({ type: 'msg', m: this.view(m, viewer) }));
+  }
+
+  // Жалоба на сообщение: в админку вместе с текстом.
+  async report(ws, user, msg) {
+    const log = (await this.ctx.storage.get('log')) || [];
+    const m = log.find((x) => x.id === msg.id);
+    if (!m || m.by === user.id) throw new Error('Сообщение не найдено');
+    await this.bank('complain', { author: { id: user.id, name: user.name, photo: user.photo || '' }, user: m.by, reason: ['abuse', 'spam', 'cheat', 'other'].includes(msg.reason) ? msg.reason : 'abuse', text: m.text, ref: 'чат' });
+    this.send(ws, { type: 'toast', text: 'Жалоба отправлена, спасибо' });
   }
 
   async remove(id) {

@@ -23,6 +23,29 @@ export async function tgCall(env, method, body) {
   }
 }
 
+// Файл в личку (резервные копии и отчёты): multipart, имя и подпись.
+export async function tgUpload(env, chatId, filename, content, type, caption = '') {
+  if (!env.BOT_TOKEN) return { ok: false, description: 'нет BOT_TOKEN' };
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  if (caption) form.append('caption', caption);
+  form.append('document', new Blob([content], { type }), filename);
+  try {
+    const res = await tgFetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: 'POST', body: form });
+    return (await res.json().catch(() => null)) || { ok: false, description: `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, description: `сеть: ${e.message}` };
+  }
+}
+
+// Файл, который игрок прислал боту (документы для верификации): только для админки.
+export async function tgFile(env, fileId) {
+  const r = await tgCall(env, 'getFile', { file_id: fileId });
+  if (!r.ok) return null;
+  const res = await tgFetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${r.result.file_path}`, { method: 'GET' });
+  return res.ok ? res : null;
+}
+
 export const sendMessage = (env, chatId, text, extra = {}) => tgCall(env, 'sendMessage', { chat_id: chatId, text, disable_web_page_preview: true, ...extra });
 
 // Кнопка, открывающая мини-приложение (в личных сообщениях бота); room — сразу за этот стол.
@@ -78,4 +101,16 @@ export async function probeChannel(env, chat) {
     ok: admin, title: info.result?.title || '', username: info.result?.username || '',
     error: admin ? '' : 'бот не админ канала: добавьте его в администраторы, иначе подписку проверить нельзя',
   };
+}
+
+// Запрещённые слова в чатах заменяются звёздочками (ищем и внутри слов, без учёта регистра).
+export function maskBad(text, words = []) {
+  if (!Array.isArray(words) || !words.length) return text;
+  let out = text;
+  for (const w of words) {
+    if (!w) continue;
+    const re = new RegExp(String(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    out = out.replace(re, (m) => '*'.repeat([...m].length));
+  }
+  return out;
 }

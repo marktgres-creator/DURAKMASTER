@@ -38,6 +38,24 @@ export const DEFAULTS = {
   subscribe: { required: true, channels: [{ chat: '@DurakNMaster_INFO', url: 'https://t.me/DurakNMaster_INFO', title: 'Durak Master · новости' }] },
   // Сообщения от бота игрокам, которые сейчас не смотрят в игру: кто-то сел за стол, партия началась, новая партия вот-вот начнётся.
   notify: { join: true, start: true, again: true },
+  // Кнопка «пауза всего»: столы, ставки, пополнения и выводы останавливаются, игроки видят причину.
+  kill: { on: false, reason: '' },
+  // Флаги функций: включать и выключать без релиза.
+  features: { undo: true, hint: true, peek: true, chat: true, promo: true },
+  // Верификация: вывод одной суммой от withdrawOver (0 — не требовать) только после проверки документов.
+  kyc: { withdrawOver: 0 },
+  promoWager: 1, // бонус по промокоду можно вывести после оборота ставок ≥ N × полученные бонусы (0 — сразу)
+  // Антифрод: пороги правил и автозаморозка по каждому правилу.
+  fraud: {
+    ipPerHour: 10, accountsPerIp: 3, withdrawDay: 200 * MICRO, quickOutMinutes: 60, winStreak: 6, bigPot: 20 * MICRO, newAccountHours: 48,
+    autoFreeze: { ip_many: false, ip_shared: false, withdraw_day: false, quick_out: false, win_streak: false, big_win_new: false, linked_match: false },
+  },
+  newAccountWithdrawHours: 24, // выводы аккаунтов моложе N часов идут на ручную проверку (0 — нет задержки)
+  sec: { confirmOver: 100 * MICRO }, // одобрение вывода и начисление от этой суммы — только с кодом из бота
+  chat: { badWords: [] }, // слова, которые в чатах заменяются звёздочками
+  replies: ['Здравствуйте! Спасибо за обращение, разбираемся и скоро ответим.', 'Вывод обработан, проверьте кошелёк. Если деньги не пришли за час — напишите нам.', 'Для верификации пришлите сюда фото паспорта (разворот с фото) и селфи с паспортом в руке.'],
+  operators: [], // помощники: { id, name, roles: ['money','withdrawals','players','tables','support','settings'] }
+  alerts: true, // присылать владельцу в бота тревоги антифрода, крупные выводы и новые обращения
 };
 
 export function validSubscribe(s) {

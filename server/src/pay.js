@@ -102,10 +102,15 @@ function cryptobot(env, f, log) {
       const r = await call('createInvoice', { currency_type: 'crypto', asset: 'USDT', amount: dec(amount), description, payload: ref, expires_in: 3600, allow_comments: false, allow_anonymous: true });
       return { extId: String(r.invoice_id), url: r.bot_invoice_url || r.mini_app_invoice_url || r.pay_url };
     },
-    async invoiceStatus(extId) {
+    async invoiceInfo(extId) {
       const r = await call('getInvoices', null, { invoice_ids: String(extId) });
       const item = (Array.isArray(r) ? r : r?.items || [])[0];
-      return item?.status === 'paid' ? 'paid' : item?.status === 'expired' ? 'expired' : 'active';
+      const status = item?.status === 'paid' ? 'paid' : item?.status === 'expired' ? 'expired' : 'active';
+      const got = item?.paid_amount ?? item?.amount;
+      return { status, amount: status === 'paid' && got != null && (item?.paid_asset || item?.asset || 'USDT') === 'USDT' ? Math.round(Number(got) * 1e6) : null };
+    },
+    async invoiceStatus(extId) {
+      return (await this.invoiceInfo(extId)).status;
     },
     async transfer({ tgUserId, amount, ref }) {
       await call('transfer', { user_id: tgUserId, asset: 'USDT', amount: dec(amount), spend_id: ref, disable_send_notification: false });
@@ -175,10 +180,10 @@ function xrocket(env, f, log) {
   }
 
   // Счета старого API помечаем префиксом L:, чтобы статус спрашивать там же, где счёт создан.
-  const legacyStatus = async (id) => {
+  const legacyInfo = async (id) => {
     const d = await legacy(`/tg-invoices/${encodeURIComponent(id)}`);
     const paid = d?.status === 'paid' || Number(d?.paid) > 0 || (Array.isArray(d?.payments) && d.payments.length > 0) || Number(d?.paymentsCount) > 0;
-    return paid ? 'paid' : d?.status === 'expired' ? 'expired' : 'active';
+    return { status: paid ? 'paid' : d?.status === 'expired' ? 'expired' : 'active', amount: paid && d?.amount != null ? Math.round(Number(d.amount) * 1e6) : null };
   };
 
   return {
@@ -195,16 +200,20 @@ function xrocket(env, f, log) {
         return { extId: `L:${d.id}`, url: d.link };
       });
     },
-    async invoiceStatus(extId) {
+    async invoiceInfo(extId) {
       const id = String(extId);
-      if (id.startsWith('L:')) return legacyStatus(id.slice(2));
+      if (id.startsWith('L:')) return legacyInfo(id.slice(2));
       try {
         const d = await current('GET', '/api/v1/invoice', { query: { invoiceId: id } });
-        return d?.status === 'paid' ? 'paid' : ['expired', 'cancelled'].includes(d?.status) ? 'expired' : 'active';
+        const status = d?.status === 'paid' ? 'paid' : ['expired', 'cancelled'].includes(d?.status) ? 'expired' : 'active';
+        return { status, amount: status === 'paid' && d?.priceAmount != null ? Math.round(Number(d.priceAmount) * 1e6) : null };
       } catch (e) {
-        if (e.status === 401 || e.status === 404) return legacyStatus(id); // счёт мог быть создан старым API
+        if (e.status === 401 || e.status === 404) return legacyInfo(id); // счёт мог быть создан старым API
         throw e;
       }
+    },
+    async invoiceStatus(extId) {
+      return (await this.invoiceInfo(extId)).status;
     },
     async transfer({ tgUserId, amount, ref }) {
       return either(async () => {
@@ -258,6 +267,9 @@ function mock(id, store) {
     },
     async invoiceStatus(extId) {
       return store.get(`mock:${extId}`) === 'paid' ? 'paid' : 'active';
+    },
+    async invoiceInfo(extId) {
+      return { status: await this.invoiceStatus(extId), amount: null };
     },
     async transfer({ ref }) {
       if (store.get('mock:fail') === 'definitive') throw new ProviderError('mock: отказ', true);

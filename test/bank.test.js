@@ -13,6 +13,8 @@ function makeBank(env = {}) {
     setAlarm() {},
   };
   const bank = new Bank({ storage }, { PAY_MOCK: '1', ...env });
+  // эти тесты про деньги, а не про антифрод: задержку новых аккаунтов и суточный порог тревоги отключаем
+  bank.saveSettings({ newAccountWithdrawHours: 0, fraud: { withdrawDay: 100_000 * MICRO } });
   const rpc = (op, args = {}) => bank.rpc({ op, ...args });
   return { bank, rpc, db };
 }

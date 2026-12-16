@@ -3,7 +3,8 @@ export { Matchmaker } from './match.js';
 export { Bank } from './bank.js';
 export { Hall } from './hall.js';
 import { handleUpdate } from './bot.js';
-import { missingChannels, probeChannel, normChannel } from './tg.js';
+import { missingChannels, probeChannel, normChannel, tgCall, tgFile } from './tg.js';
+import { ROLES, OP_ROLE } from './backoffice.js';
 import { verifyInitData } from './auth.js';
 import { MICRO } from './money.js';
 
@@ -30,7 +31,53 @@ async function needSub(env, user, subscribe, fresh = false) {
   return missingChannels(env, user.id, subscribe.channels, { fresh });
 }
 
-// Все запросы кошелька подписаны initData из Telegram; владелец определяется по ADMIN_ID, а не по словам клиента.
+// Имя бота — для кнопки «Поддержка» (запоминаем на время жизни Worker).
+let botName = null;
+async function botUsername(env) {
+  if (botName !== null) return botName;
+  const r = await tgCall(env, 'getMe', {});
+  botName = r.ok ? r.result.username || '' : '';
+  return botName;
+}
+
+// Права в админке: владелец (ADMIN_ID) может всё, операторы — по ролям из настроек.
+const roleCache = new Map();
+async function staffOf(env, user) {
+  if (isAdmin(env, user)) return { owner: true, roles: [...ROLES] };
+  const hit = roleCache.get(user.id);
+  if (hit && Date.now() - hit.at < 30_000) return hit.v;
+  const r = await (await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'roles', id: user.id }) })).json().catch(() => ({ roles: [] }));
+  const v = { owner: false, roles: r.roles || [] };
+  roleCache.set(user.id, { at: Date.now(), v });
+  return v;
+}
+const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === null ? staff.roles.length > 0 : staff.roles.includes(need)));
+
+// Админские пути → операции банка (+ перевод сумм из долларов в микродоллары).
+const ADMIN = {
+  summary: ['a.summary'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
+  withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || '') })],
+  settings: ['a.settings'], ban: ['a.ban', (b) => ({ id: Number(b.id), banned: !!b.banned })], probe: ['a.probe'], plog: ['a.plog'], credit: ['a.credit', (b) => ({ id: String(b.id) })],
+  adjust: ['a.adjust', (b) => ({ id: Number(b.id), dir: String(b.dir), amount: money(b.amount), all: b.all === true, note: String(b.note || '') })],
+  topup: ['a.topup', (b) => ({ provider: String(b.provider), amount: money(b.amount) })], topups: ['a.topups'], 'topup/check': ['a.topupCheck', (b) => ({ id: String(b.id) })],
+  broadcast: ['a.broadcast', (b) => ({ text: String(b.text || ''), button: b.button !== false, test: b.test === true })], 'broadcast/status': ['a.broadcastStatus'], 'broadcast/cancel': ['a.broadcastCancel'],
+  audit: ['a.audit'], alerts: ['a.alerts'], 'alert/resolve': ['a.alertResolve', (b) => ({ id: Number(b.id), note: String(b.note || ''), unfreeze: b.unfreeze === true })],
+  flag: ['a.flag', (b) => ({ id: Number(b.id), note: String(b.note || '') })],
+  'user/edit': ['a.userEdit', (b) => ({ id: Number(b.id), patch: b.patch || {} })], kyc: ['a.kyc', (b) => ({ id: Number(b.id), status: String(b.status), note: String(b.note || '') })],
+  sanction: ['a.sanction', (b) => ({ id: Number(b.id), kind: String(b.kind), value: b.kind === 'limit' ? money(b.value) : Number(b.value) || 0, note: String(b.note || '') })],
+  complaints: ['a.complaints'], 'complaint/resolve': ['a.complaintResolve', (b) => ({ id: Number(b.id), resolution: String(b.resolution || '') })],
+  tickets: ['a.tickets'], ticket: ['a.ticket', (b) => ({ id: Number(b.id) })], 'ticket/reply': ['a.ticketReply', (b) => ({ id: Number(b.id), text: String(b.text || ''), close: b.close === true })],
+  'ticket/close': ['a.ticketClose', (b) => ({ id: Number(b.id) })],
+  promos: ['a.promos'], 'promo/create': ['a.promoCreate', (b) => ({ code: String(b.code || ''), amount: money(b.amount), maxUses: Number(b.maxUses) || 1, days: Number(b.days) || 0, note: String(b.note || '') })],
+  'promo/toggle': ['a.promoToggle', (b) => ({ code: String(b.code), active: !!b.active })],
+  pnl: ['a.pnl'], dash: ['a.dash'], boosts: ['a.boostEcon'], games: ['a.games', (b) => ({ user: Number(b.user) || 0, ref: String(b.ref || ''), limit: b.limit })], rng: ['a.rng'], recon: ['a.recon'],
+  kill: ['a.kill', (b) => ({ on: !!b.on, reason: String(b.reason || '') })], counts: ['a.counts'],
+  wipe: ['a.wipe', (b) => ({ what: Array.isArray(b.what) ? b.what.map(String) : [], confirm: String(b.confirm || '') })],
+  'user/wipe': ['a.userWipe', (b) => ({ id: Number(b.id), what: String(b.what) })], export: ['a.export', (b) => ({ table: String(b.table || '') })],
+  csv: ['a.sendCsv', (b) => ({ kind: String(b.kind || 'pnl'), days: Number(b.days) || 90 })], restore: ['a.restore', (b) => ({ minutes: Number(b.minutes) })],
+};
+
+// Все запросы подписаны initData из Telegram; владелец определяется по ADMIN_ID, а не по словам клиента.
 async function api(request, env, url) {
   if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
   if (!env.BANK) return json({ error: 'Кошелёк недоступен' }, 503);
@@ -41,10 +88,12 @@ async function api(request, env, url) {
   const u = { id: user.id, name: user.name, photo: user.photo || '' };
   switch (path) {
     case 'me': {
-      const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: u }) });
+      const ip = request.headers.get('cf-connecting-ip') || '';
+      const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: u, ip }) });
       const me = await res.json();
       const missing = res.ok ? await needSub(env, user, me.cfg?.subscribe) : [];
-      return json({ ...me, admin: isAdmin(env, user), needSub: missing }, res.status);
+      const staff = await staffOf(env, user);
+      return json({ ...me, admin: staff.owner || staff.roles.length > 0, staff, needSub: missing, bot: await botUsername(env) }, res.status);
     }
     case 'subcheck': {
       const cfg = await (await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'pubCfg' }) })).json();
@@ -55,39 +104,52 @@ async function api(request, env, url) {
     case 'deposit': return rpc(env, { op: 'deposit', user: u, provider: String(body.provider), amount: money(body.amount) });
     case 'deposit/check': return rpc(env, { op: 'depositCheck', user: u, id: String(body.id) });
     case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount) });
+    case 'promo': return rpc(env, { op: 'promo', user: u, code: String(body.code || '') });
     default: break;
   }
-  if (path.startsWith('admin/')) {
-    if (String(user.id) !== String(env.ADMIN_ID)) return json({ error: 'Нет доступа' }, 403);
-    const a = { admin: true };
-    switch (path) {
-      case 'admin/summary': return rpc(env, { op: 'a.summary', ...a });
-      case 'admin/users': return rpc(env, { op: 'a.users', ...a, q: String(body.q || ''), limit: body.limit });
-      case 'admin/user': return rpc(env, { op: 'a.user', ...a, id: Number(body.id) });
-      case 'admin/withdrawals': return rpc(env, { op: 'a.withdrawals', ...a, status: body.status ? String(body.status) : '' });
-      case 'admin/withdrawal': return rpc(env, { op: 'a.withdrawal', ...a, id: String(body.id), action: String(body.action) });
-      case 'admin/settings': return rpc(env, { op: 'a.settings', ...a, patch: body.patch });
-      case 'admin/ban': return rpc(env, { op: 'a.ban', ...a, id: Number(body.id), banned: !!body.banned });
-      case 'admin/probe': return rpc(env, { op: 'a.probe', ...a, provider: String(body.provider) });
-      case 'admin/plog': return rpc(env, { op: 'a.plog', ...a });
-      case 'admin/credit': return rpc(env, { op: 'a.credit', ...a, id: String(body.id) });
-      case 'admin/adjust': return rpc(env, { op: 'a.adjust', ...a, id: Number(body.id), dir: String(body.dir), amount: money(body.amount), all: body.all === true, note: String(body.note || '') });
-      case 'admin/topup': return rpc(env, { op: 'a.topup', ...a, provider: String(body.provider), amount: money(body.amount) });
-      case 'admin/topups': return rpc(env, { op: 'a.topups', ...a });
-      case 'admin/topup/check': return rpc(env, { op: 'a.topupCheck', ...a, id: String(body.id) });
-      case 'admin/broadcast': return rpc(env, { op: 'a.broadcast', ...a, text: String(body.text || ''), button: body.button !== false, test: body.test === true });
-      case 'admin/broadcast/status': return rpc(env, { op: 'a.broadcastStatus', ...a });
-      case 'admin/broadcast/cancel': return rpc(env, { op: 'a.broadcastCancel', ...a });
-      case 'admin/channel/parse': {
-        const ch = normChannel(body.input);
-        if (!ch) return json({ error: 'Укажите канал как @username, ссылку t.me/… или id вида -100…' }, 400);
-        return json({ channel: { ...ch, ...(await probeChannel(env, ch.chat)) } });
-      }
-      case 'admin/channel/probe': return json(await probeChannel(env, String(body.chat || '')));
-      default: break;
-    }
+  if (!path.startsWith('admin/')) return json({ error: 'Не найдено' }, 404);
+  const staff = await staffOf(env, user);
+  if (!staff.owner && !staff.roles.length) return json({ error: 'Нет доступа' }, 403);
+  const name = path.slice('admin/'.length);
+  const actor = { id: user.id, name: user.name };
+  const deny = () => json({ error: 'Недостаточно прав для этого раздела' }, 403);
+
+  // То, что делает сам Worker: каналы, живые столы, файлы из поддержки.
+  if (name === 'channel/parse' || name === 'channel/probe') {
+    if (!allowed(staff, 'settings')) return deny();
+    if (name === 'channel/probe') return json(await probeChannel(env, String(body.chat || '')));
+    const ch = normChannel(body.input);
+    if (!ch) return json({ error: 'Укажите канал как @username, ссылку t.me/… или id вида -100…' }, 400);
+    return json({ channel: { ...ch, ...(await probeChannel(env, ch.chat)) } });
   }
-  return json({ error: 'Не найдено' }, 404);
+  if (name === 'tables') {
+    if (!allowed(staff, 'tables')) return deny();
+    const res = await env.MATCH.get(env.MATCH.idFromName('main')).fetch('https://match/livelist');
+    return json({ items: await res.json() });
+  }
+  if (name === 'table') {
+    if (!allowed(staff, 'tables')) return deny();
+    const id = String(body.id || '');
+    if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) return json({ error: 'Неверный стол' }, 400);
+    const res = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch('https://room/__admin', { method: 'POST', body: JSON.stringify({ action: String(body.action), reason: String(body.reason || ''), actor }) });
+    const r = await res.json();
+    await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'auditTable', admin: true, actor, id, action: String(body.action), reason: String(body.reason || ''), ok: res.ok }) }).catch(() => {});
+    return json(r, res.status);
+  }
+  if (name === 'file') {
+    if (!allowed(staff, 'support') && !allowed(staff, 'players')) return deny();
+    const f = await tgFile(env, String(body.id || ''));
+    if (!f) return json({ error: 'Файл недоступен' }, 404);
+    return new Response(f.body, { headers: { ...CORS, 'content-type': f.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'no-store' } });
+  }
+
+  const def = ADMIN[name];
+  if (!def) return json({ error: 'Не найдено' }, 404);
+  const [op, prep] = def;
+  if (!allowed(staff, OP_ROLE[op] ?? null)) return deny();
+  const args = prep ? prep(body) : { ...body };
+  if (op === 'a.settings' && !staff.owner && body.patch && 'operators' in body.patch) return json({ error: 'Операторов меняет только владелец' }, 403);
+  return rpc(env, { ...args, op, admin: true, actor, code: body.code ? String(body.code) : undefined });
 }
 
 export default {

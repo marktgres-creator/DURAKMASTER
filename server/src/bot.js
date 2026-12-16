@@ -51,6 +51,27 @@ export async function handleUpdate(request, env) {
     } catch {
       // Telegram повторяет доставку при ошибке, а отвечать на /start дважды не нужно
     }
+  } else if (msg?.chat?.type === 'private' && msg.from && env.BANK && String(msg.from.id) !== String(env.ADMIN_ID)) {
+    await supportMessage(msg, env).catch(() => {});
   }
   return new Response('ok');
+}
+
+// Всё остальное, что игрок пишет боту, — обращение в поддержку (фото и документы — в том числе для верификации).
+async function supportMessage(msg, env) {
+  const text = String(msg.text || msg.caption || '').slice(0, 2000);
+  if (/^\/(help|support)/.test(text) || (/^\//.test(text) && !msg.photo && !msg.document)) {
+    await call(env, 'sendMessage', { chat_id: msg.chat.id, text: 'Напишите сюда свой вопрос одним сообщением — поддержка ответит здесь же.\nДля верификации пришлите фото паспорта (разворот с фото) и селфи с паспортом в руке.' });
+    return;
+  }
+  const photo = Array.isArray(msg.photo) && msg.photo.length ? msg.photo.at(-1).file_id : '';
+  const file = photo || msg.document?.file_id || '';
+  if (!text && !file) return;
+  const user = { id: msg.from.id, name: msg.from.first_name || 'Игрок', photo: '' };
+  const res = await env.BANK.get(env.BANK.idFromName('main')).fetch('https://bank/rpc', {
+    method: 'POST', body: JSON.stringify({ op: 'ticketIn', user, text, file, kind: photo ? 'photo' : msg.document ? 'document' : 'text' }),
+  });
+  const r = await res.json();
+  if (r.isNew) await call(env, 'sendMessage', { chat_id: msg.chat.id, text: `Обращение №${r.ticket} принято. Ответим здесь же, обычно в течение нескольких часов.` });
+  else if (file) await call(env, 'sendMessage', { chat_id: msg.chat.id, text: 'Файл получен, передали в поддержку.' });
 }

@@ -1,5 +1,5 @@
-// Список открытых столов для «Найти игру». Комнаты сами сообщают сюда, когда в них есть свободные места.
-const TTL = 20 * 60 * 1000; // стол без изменений дольше 20 минут из списка пропадает
+// Список открытых столов для «Найти игру» и живые столы для админки. Комнаты сами сообщают сюда о своём состоянии.
+const TTL = 20 * 60 * 1000; // стол без изменений дольше 20 минут из списков пропадает
 
 export class Matchmaker {
   constructor(ctx) {
@@ -8,8 +8,20 @@ export class Matchmaker {
 
   async fetch(request) {
     const { pathname } = new URL(request.url);
-    const all = (await this.ctx.storage.get('tables')) || {};
     const now = Date.now();
+    if (['/live', '/unlive', '/livelist'].includes(pathname)) {
+      const live = (await this.ctx.storage.get('live')) || {};
+      for (const [id, t] of Object.entries(live)) if (now - t.t > TTL) delete live[id];
+      if (pathname !== '/livelist') {
+        const e = await request.json();
+        if (pathname === '/unlive') delete live[e.id];
+        else live[e.id] = { ...e, t: now, since: live[e.id]?.since || now };
+        await this.ctx.storage.put('live', live);
+        return Response.json({ ok: true });
+      }
+      return Response.json(Object.values(live).sort((a, b) => b.t - a.t).slice(0, 200));
+    }
+    const all = (await this.ctx.storage.get('tables')) || {};
     for (const [id, t] of Object.entries(all)) if (now - t.t > TTL) delete all[id];
     if (pathname === '/set' || pathname === '/del') {
       const e = await request.json();

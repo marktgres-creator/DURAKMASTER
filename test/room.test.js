@@ -109,12 +109,14 @@ test('чат и реакции: частые сообщения пропуска
 test('открытый стол появляется в списке, пока есть места, и пропадает, когда заполнен', async () => {
   const { calls, join } = harness();
   await join(1, { seats: 2, public: true });
-  assert.deepEqual(calls.at(-1), ['/set', { id: 'room12345', host: 'u1', opts: { seats: 2, deckSize: 36, transfer: false, stake: 0 }, players: 1 }]);
+  const listed = calls.filter((c) => c[0] !== '/live');
+  assert.deepEqual(listed.at(-1), ['/set', { id: 'room12345', host: 'u1', opts: { seats: 2, deckSize: 36, transfer: false, stake: 0 }, players: 1 }]);
   await join(2);
-  assert.equal(calls.at(-1)[0], '/del');
+  assert.equal(calls.filter((c) => c[0] !== '/live').at(-1)[0], '/del');
+  assert.equal(calls.filter((c) => c[0] === '/live').at(-1)[1].status, 'playing', 'админка видит живой стол');
   const closed = harness();
   await closed.join(1, { seats: 2 });
-  assert.equal(closed.calls.length, 0, 'закрытый стол не должен попадать в список');
+  assert.equal(closed.calls.filter((c) => c[0] !== '/live').length, 0, 'закрытый стол не должен попадать в список');
 });
 
 // Хелперы времени: сдвигаем сохранённые сроки в прошлое и вызываем будильник.
@@ -670,4 +672,78 @@ test('уведомления: бот пишет только тем, кто не
   await t.join(2);
   await t.room.sent;
   assert.equal(tgState.sent.length, 0, 'выключено в админке — бот молчит');
+});
+
+// ---------- честность, пауза, закрытие стола, пауза всего, жалобы ----------
+import { fairDeck, sha256hex } from '../server/src/fair.js';
+const adminCall = (h, body) => h.room.fetch(new Request('https://room/__admin', { method: 'POST', body: JSON.stringify(body) })).then((r) => r.json());
+
+test('честная раздача: отпечаток зерна виден с начала, зерно — после партии, колода из него сходится', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  await h.join(2);
+  const g = h.last(a, 'state');
+  assert.match(g.fair.commit, /^[0-9a-f]{64}$/);
+  assert.equal(g.fair.seed, undefined, 'зерно до конца партии скрыто');
+  const room = await h.room.load();
+  const deck = await fairDeck(room.fair.seed, 36);
+  assert.equal(deck.at(-1), room.game.trumpCard, 'козырь — последняя карта колоды из зерна');
+  assert.deepEqual(new Set(deck.slice(0, 12)), new Set([...room.game.hands[0], ...room.game.hands[1]]), 'первые 12 карт розданы игрокам');
+  await h.say(a, { type: 'leave' });
+  const end = h.last(h.sockets[1], 'state');
+  assert.equal(end.fair.seed, room.fair.seed);
+  assert.equal(await sha256hex(end.fair.seed), end.fair.commit);
+});
+
+test('админ: пауза останавливает ходы и таймер, продолжение возвращает; закрытие стола возвращает ставки', async () => {
+  const h = harness(true);
+  h.give(1, 10); h.give(2, 10);
+  const a = await h.join(1, { seats: 2, stake: $$(1) });
+  const b = await h.join(2);
+  assert.deepEqual([h.money(1).held, h.money(2).held], [$$(1), $$(1)]);
+  await adminCall(h, { action: 'pause', reason: 'проверка жалобы' });
+  assert.equal(h.last(a, 'state').paused, 'проверка жалобы');
+  assert.equal(stored(h).deadline, null, 'таймер хода остановлен');
+  const room = await h.room.load();
+  const atk = room.game.attacker === 0 ? a : b;
+  await h.say(atk, { type: 'attack', card: room.game.hands[room.game.attacker][0] });
+  assert.match(h.last(atk, 'error').message, /на паузе: проверка жалобы/);
+  await adminCall(h, { action: 'resume' });
+  assert.ok(stored(h).deadline > Date.now());
+  const r = await adminCall(h, { action: 'close', reason: 'технический сбой' });
+  assert.equal(r.kicked, 2);
+  assert.match(h.last(a, 'kicked').reason, /Стол закрыт администрацией: технический сбой.*Ставки вернулись/);
+  assert.deepEqual([h.money(1), h.money(2)], [{ balance: $$(10), held: 0 }, { balance: $$(10), held: 0 }]);
+  assert.equal(h.bank.one("SELECT status FROM games").status, 'cancelled');
+  assert.equal(stored(h).players.length, 0);
+  assert.equal(h.calls.at(-1)[0], '/unlive', 'стол пропал из живых');
+});
+
+test('пауза всего: новые игры не начинаются, время хода не сгорает', async () => {
+  const h = harness(true);
+  const a = await h.join(1, { seats: 2 });
+  await h.join(2);
+  await h.bank.rpc({ op: 'a.kill', admin: true, on: true, reason: 'DDoS' });
+  h.room.cfgCache = null;
+  await due(h, (r) => { r.deadline = Date.now() - 1000; });
+  assert.equal(stored(h).game.over, false, 'никто не проиграл по таймеру');
+  assert.ok(stored(h).deadline > Date.now());
+  const room = await h.room.load();
+  await h.say(room.game.attacker === 0 ? a : h.sockets[1], { type: 'attack', card: room.game.hands[room.game.attacker][0] });
+  assert.match(h.out(room.game.attacker === 0 ? a : h.sockets[1], 'error').at(-1).message, /остановлена: DDoS/);
+  const c = await h.join(3, { seats: 2 });
+  assert.match(h.last(c, 'error').message, /Игра уже идёт|остановлена/);
+});
+
+test('жалоба на соперника из-за стола уходит в админку; запрещённые слова в чате скрываются', async () => {
+  const h = harness(true);
+  await h.bank.rpc({ op: 'a.settings', admin: true, patch: { chat: { badWords: ['дурак'] } } });
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  await h.say(a, { type: 'report', seat: 1, reason: 'abuse', text: 'грубит' });
+  assert.equal(h.last(a, 'toast').text, 'Жалоба отправлена, спасибо');
+  const c = h.bank.complaintList({}).items;
+  assert.deepEqual([c[0].author, c[0].user, c[0].reason], [1, 2, 'abuse']);
+  await h.say(b, { type: 'chat', text: 'сам ДУРАК' });
+  assert.equal(h.last(a, 'chat').msg.text, 'сам *****');
 });

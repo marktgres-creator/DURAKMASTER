@@ -33,19 +33,20 @@ test('владелец списывает с баланса игрока час�
   const { bank, rpc } = makeBank();
   give(bank, 1, 10);
   bank.run('UPDATE users SET held = ? WHERE id = 1', $(2));
+  await assert.rejects(rpc('a.adjust', { id: 1, dir: 'debit', amount: $(1) }), /Укажите причину/);
   assert.equal((await rpc('a.adjust', { id: 1, dir: 'debit', amount: $(3.5), note: 'возврат по жалобе' })).balance, $(6.5));
-  await assert.rejects(rpc('a.adjust', { id: 1, dir: 'debit', amount: $(7) }), /только 6\.50 \$/);
-  assert.equal((await rpc('a.adjust', { id: 1, dir: 'debit', all: true })).amount, $(6.5));
+  await assert.rejects(rpc('a.adjust', { id: 1, dir: 'debit', amount: $(7), note: 'x' }), /только 6\.50 \$/);
+  assert.equal((await rpc('a.adjust', { id: 1, dir: 'debit', all: true, note: 'обнуление' })).amount, $(6.5));
   assert.equal(user(bank, 1).balance, 0);
   assert.equal(user(bank, 1).held, $(2), 'замороженное под ставку не списывается');
-  await assert.rejects(rpc('a.adjust', { id: 1, dir: 'debit', all: true }), /Баланс игрока пуст/);
-  await rpc('a.adjust', { id: 1, dir: 'credit', amount: $(1.25) });
+  await assert.rejects(rpc('a.adjust', { id: 1, dir: 'debit', all: true, note: 'x' }), /Баланс игрока пуст/);
+  await rpc('a.adjust', { id: 1, dir: 'credit', amount: $(1.25), note: 'компенсация' });
   assert.equal(user(bank, 1).balance, $(1.25));
   const tx = bank.all('SELECT kind, amount, ref FROM tx WHERE user = 1 ORDER BY id');
   assert.deepEqual(tx.map((t) => [t.kind, t.amount]), [['admin_debit', -$(3.5)], ['admin_debit', -$(6.5)], ['admin_credit', $(1.25)]]);
   assert.equal(tx[0].ref, 'возврат по жалобе');
-  await assert.rejects(rpc('a.adjust', { id: 404, dir: 'debit', amount: $(1) }), /не найден/);
-  await assert.rejects(bank.rpc({ op: 'a.adjust', id: 1, dir: 'debit', all: true }), /Нет доступа/);
+  await assert.rejects(rpc('a.adjust', { id: 404, dir: 'debit', amount: $(1), note: 'x' }), /не найден/);
+  await assert.rejects(bank.rpc({ op: 'a.adjust', id: 1, dir: 'debit', all: true, note: 'x' }), /Нет доступа/);
 });
 
 test('касса: счёт на пополнение баланса приложения, игрокам ничего не зачисляется', async () => {
@@ -109,7 +110,8 @@ test('настройки подписки и уведомлений: прове�
   const me = bank.me({ id: 1, name: 'u1', photo: '' });
   assert.deepEqual(me.cfg.subscribe.channels.map((c) => c.chat), ['@DurakNMaster_INFO']);
   await rpc('a.settings', { patch: { subscribe: { required: false, channels: [] }, notify: { join: false, start: true, again: true } } });
-  assert.deepEqual(await rpc('pubCfg'), { subscribe: { required: false, channels: [] }, notify: { join: false, start: true, again: true } });
+  const pub = await rpc('pubCfg');
+  assert.deepEqual([pub.subscribe, pub.notify], [{ required: false, channels: [] }, { join: false, start: true, again: true }]);
   await assert.rejects(rpc('a.settings', { patch: { subscribe: { required: true, channels: [{ chat: 'bad name', url: '', title: '' }] } } }), /Каналы/);
   assert.equal((await bank.rpc({ op: 'gate', user: { id: 2, name: 'x' } })).banned, false);
 });

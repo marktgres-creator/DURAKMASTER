@@ -2,17 +2,10 @@
 // атомарно (одна транзакция SQLite, без await внутри), поэтому баланс не уйдёт в минус и деньги не задвоятся.
 import { DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts, validSubscribe, validNotify } from './money.js';
 import { sendMessage, appButton } from './tg.js';
+import { backoffice, ROLES } from './backoffice.js';
 import { makeProviders, ProviderError, secretNames } from './pay.js';
 
-class Fail extends Error {
-  constructor(message, code) {
-    super(message);
-    this.code = code;
-  }
-}
-const fail = (message, code) => {
-  throw new Fail(message, code);
-};
+import { Fail, fail } from './errors.js';
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
@@ -50,6 +43,7 @@ export class Bank {
     this.ctx = ctx;
     this.env = env;
     for (const q of SCHEMA) ctx.storage.sql.exec(q);
+    this.boInit();
     const store = { get: (k) => this.setting(k), set: (k, v) => this.setSetting(k, v) };
     this.pay = makeProviders(env, { store, log: (p, op, ok, info) => this.plog(p, op, ok, info) });
     this.walletCache = null;
@@ -135,7 +129,7 @@ export class Bank {
   async rpc(b) {
     if (b.op.startsWith('a.') && b.admin !== true) fail('Нет доступа', 'forbidden');
     switch (b.op) {
-      case 'me': return this.me(b.user);
+      case 'me': return this.me(b.user, b.ip);
       case 'adult': return this.adult(b.user);
       case 'hold': return this.hold(b);
       case 'release': return this.release(b);
@@ -150,18 +144,24 @@ export class Bank {
       case 'history': return this.history(b.user);
       case 'webhook': return this.webhook(b);
       case 'mockPay': return this.mockPay(b);
-      case 'pubCfg': { const c = this.cfg(); return { subscribe: c.subscribe, notify: c.notify }; }
+      case 'pubCfg': { const c = this.cfg(); return { subscribe: c.subscribe, notify: c.notify, kill: c.kill, features: c.features, badWords: c.chat.badWords }; }
+      case 'roles': return this.rolesOf(b.id);
+      case 'promo': return this.redeem(b);
+      case 'complain': return this.complain(b);
+      case 'ticketIn': return this.ticketIn(b);
+      case 'cancelGame': return this.cancelGame(b);
+      case 'auditTable': this.audit(b.actor, `table.${b.action}`, b.id, null, { ok: !!b.ok }, b.reason); return { ok: true };
       case 'gate': return this.gate(b.user);
       case 'a.summary': return this.summary();
       case 'a.users': return this.users(b);
       case 'a.user': return this.userDetail(b.id);
       case 'a.withdrawals': return this.withdrawalList(b.status);
       case 'a.withdrawal': return this.withdrawalAction(b);
-      case 'a.settings': return this.saveSettings(b.patch);
+      case 'a.settings': return this.saveSettings(b.patch, b.actor);
       case 'a.ban': return this.ban(b);
       case 'a.probe': return this.probe(b.provider);
       case 'a.plog': return { log: this.all('SELECT ts, provider, op, ok, info FROM plog ORDER BY id DESC LIMIT 60') };
-      case 'a.credit': return this.manualCredit(b.id);
+      case 'a.credit': return this.manualCredit(b.id, b.actor);
       case 'a.adjust': return this.adjust(b);
       case 'a.topup': return this.topup(b);
       case 'a.topups': return this.topups();
@@ -169,6 +169,35 @@ export class Bank {
       case 'a.broadcast': return this.broadcast(b);
       case 'a.broadcastStatus': return { job: this.job() };
       case 'a.broadcastCancel': return this.broadcastCancel();
+      case 'a.audit': return this.auditList(b);
+      case 'a.alerts': return this.alertList(b);
+      case 'a.alertResolve': return this.alertResolve(b);
+      case 'a.flag': return { added: this.flag(Number(b.id), 'manual', String(b.note || 'отмечен вручную').slice(0, 300), { notify: false }) };
+      case 'a.userEdit': return this.userEdit(b);
+      case 'a.kyc': return this.kycSet(b);
+      case 'a.sanction': return this.sanction(b);
+      case 'a.complaints': return this.complaintList(b);
+      case 'a.complaintResolve': return this.complaintResolve(b);
+      case 'a.tickets': return this.ticketList(b);
+      case 'a.ticket': return this.ticketView(b);
+      case 'a.ticketReply': return this.ticketReply(b);
+      case 'a.ticketClose': return this.ticketClose(b);
+      case 'a.promos': return this.promoList();
+      case 'a.promoCreate': return this.promoCreate(b);
+      case 'a.promoToggle': return this.promoToggle(b);
+      case 'a.pnl': return this.pnl(b);
+      case 'a.dash': return this.dash();
+      case 'a.boostEcon': return this.boostEcon();
+      case 'a.games': return this.gamesList(b);
+      case 'a.rng': return this.rng();
+      case 'a.recon': return this.recon();
+      case 'a.kill': return this.kill(b);
+      case 'a.counts': return { counts: this.counts() };
+      case 'a.wipe': return this.wipe(b);
+      case 'a.userWipe': return this.userWipe(b);
+      case 'a.export': return this.exportData(b);
+      case 'a.sendCsv': return this.sendCsv(b);
+      case 'a.restore': return this.restore(b);
       default: return fail('Неизвестная операция');
     }
   }
@@ -178,15 +207,23 @@ export class Bank {
       minStake: cfg.minStake, maxStake: cfg.maxStake, payouts: cfg.payouts, maintenance: !!cfg.maintenance,
       deposit: cfg.deposit, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
       providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled },
-      subscribe: cfg.subscribe,
+      subscribe: cfg.subscribe, kill: cfg.kill, features: cfg.features, kycOver: cfg.kyc.withdrawOver,
     };
   }
 
+  // Роли оператора (владелец проверяется в Worker по ADMIN_ID).
+  rolesOf(id) {
+    const op = this.cfg().operators.find((o) => String(o.id) === String(id));
+    return { roles: op ? op.roles.filter((r) => ROLES.includes(r)) : [], name: op?.name || '' };
+  }
+
   // ---- игрок ----
-  me(user) {
+  me(user, ip = '') {
     const u = this.touch(user);
+    this.trackVisit(user, ip);
     return {
-      balance: u.balance, held: u.held, adult: !!u.adult, banned: !!u.banned,
+      balance: u.balance, held: u.held, adult: !!u.adult, banned: !!u.banned, frozen: !!u.frozen, kyc: u.kyc, kycNote: u.kyc_note, bonus: u.bonus,
+      block: this.blockReason(u, 'play'),
       stats: { games: u.games, wins: u.wins, losses: u.losses, draws: u.draws, turnover: u.turnover, best: u.best },
       cfg: this.publicCfg(),
       pending: this.all("SELECT id, provider, amount, fee, url, ts FROM deposits WHERE user = ? AND status = 'pending' ORDER BY ts DESC LIMIT 5", user.id),
@@ -196,7 +233,8 @@ export class Bank {
   // Вход в общий чат: заблокированным нельзя; заодно отдаём настройки подписки.
   gate(user) {
     const u = this.touch(user);
-    return { banned: !!u.banned, subscribe: this.cfg().subscribe };
+    const c = this.cfg();
+    return { banned: !!u.banned || u.ban_until > Date.now(), block: this.blockReason(u, 'chat'), play: this.blockReason(u, 'play'), subscribe: c.subscribe, kill: c.kill, features: c.features, badWords: c.chat.badWords };
   }
 
   adult(user) {
@@ -231,7 +269,9 @@ export class Bank {
     this.touch(user);
     return this.tx(() => {
       const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
-      if (u.banned) fail('Аккаунт заблокирован', 'banned');
+      const why = this.blockReason(u, 'play');
+      if (why) fail(why, 'blocked');
+      if (u.max_stake && amount > u.max_stake) fail(`Для вашего аккаунта ставка не больше ${fmt(u.max_stake)} $`, 'limit');
       if (!u.adult) fail('Подтвердите, что вам исполнилось 18 лет: откройте «Кошелёк»', 'adult');
       if (this.one('SELECT 1 AS x FROM holds WHERE ref = ? AND user = ?', ref, user.id)) return { ok: true, already: true };
       if (u.balance < amount) fail(`Недостаточно средств: ставка ${fmt(amount)} $, на балансе ${fmt(u.balance)} $`, 'funds');
@@ -254,7 +294,7 @@ export class Bank {
   }
 
   // Партия закончилась: делим банк по местам (order — от победителя к проигравшему). Повторный вызов с тем же ref ничего не меняет.
-  settle({ ref, order, draw = false, players = [] }) {
+  settle({ ref, order, draw = false, players = [], seed = '', commit = '', deckSize = 0 }) {
     const cfg = this.cfg();
     for (const p of players) this.touch(p);
     const done = this.one('SELECT * FROM games WHERE ref = ?', ref);
@@ -291,7 +331,8 @@ export class Bank {
       });
       this.income('rake', rake, ref);
       const result = { pot, rake, payouts: prize };
-      this.run('INSERT INTO games (ref, ts, n, stake, pot, rake, result) VALUES (?, ?, ?, ?, ?, ?, ?)', ref, Date.now(), n, n ? Math.round(pot / n) : 0, pot, rake, JSON.stringify(result));
+      this.run('INSERT INTO games (ref, ts, n, stake, pot, rake, result, seed, commit_hash, deck_size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ref, Date.now(), n, n ? Math.round(pot / n) : 0, pot, rake, JSON.stringify(result), String(seed), String(commit), Number(deckSize) || 0);
+      this.afterSettle({ ref, order, held, prize, draw, pot });
       return result;
     });
   }
@@ -303,6 +344,8 @@ export class Bank {
     if (row) return JSON.parse(row.data);
     const cfg = this.cfg().boosts;
     const q = cfg.enabled && pot > 0 ? { enabled: true, ...boostPrices(pot, cfg) } : { enabled: false, tier: -1, prices: { undo: [], hint: [], peek: [] } };
+    const feat = this.cfg().features;
+    for (const k of BOOST_KINDS) if (feat[k] === false && q.prices[k]) q.prices[k] = []; // выключенный флагом буст на этой партии недоступен
     this.run('INSERT INTO quotes (ref, data) VALUES (?, ?)', ref, JSON.stringify(q));
     return q;
   }
@@ -320,7 +363,9 @@ export class Bank {
       const price = q.prices[kind][used];
       if (price === undefined) fail('Лимит этого буста в партии исчерпан', 'limit');
       const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
-      if (u.banned) fail('Аккаунт заблокирован', 'banned');
+      const why = this.blockReason(u, 'boost');
+      if (why) fail(why, 'blocked');
+      if (cfg.features[kind] === false) fail('Этот буст сейчас выключен', 'boosts');
       const spent = this.one('SELECT COALESCE(SUM(price), 0) AS s FROM boosts WHERE user = ? AND ts > ?', user.id, Date.now() - DAY).s;
       const cap = dailyBoostCap(q.tier, cfg.boosts);
       if (spent + price > cap) fail(`Суточный лимит трат на бусты ${fmt(cap)} $`, 'daily');
@@ -353,7 +398,8 @@ export class Bank {
     if (!p || !cfg.providers[provider]?.enabled) fail('Этот способ пополнения сейчас недоступен');
     if (!Number.isInteger(amount) || amount < cfg.deposit.min || amount > cfg.deposit.max) fail(`Сумма пополнения от ${fmt(cfg.deposit.min)} до ${fmt(cfg.deposit.max)} $`);
     const u = this.touch(user);
-    if (u.banned) fail('Аккаунт заблокирован');
+    const why = this.blockReason(u, 'deposit');
+    if (why) fail(why, 'blocked');
     const id = `d${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const fee = calcFee(amount, cfg.deposit);
     if (fee >= amount) fail('Слишком маленькая сумма');
@@ -456,15 +502,21 @@ export class Bank {
     if (next) await this.ctx.storage.setAlarm?.(next);
   }
 
-  manualCredit(id) {
-    return { credited: this.creditDeposit(id) };
+  manualCredit(id, actor) {
+    const d = this.one('SELECT user, amount, status FROM deposits WHERE id = ?', id);
+    const credited = this.creditDeposit(id);
+    if (d) this.audit(actor, 'deposit.manualCredit', d.user, { id, status: d.status }, { credited }, `${fmt(d.amount)} $`);
+    return { credited };
   }
 
   // ---- ручная правка баланса игрока владельцем: списать (в том числе весь баланс) или начислить ----
-  adjust({ id, amount, dir, note = '', all = false }) {
+  async adjust({ id, amount, dir, note = '', all = false, actor, code }) {
     if (!['debit', 'credit'].includes(dir)) fail('Неизвестное действие');
-    const why = String(note || '').slice(0, 120);
-    return this.tx(() => {
+    const why = String(note || '').trim().slice(0, 120);
+    if (!why) fail('Укажите причину: без комментария правка баланса не проводится');
+    if (dir === 'credit' && Number(amount) >= this.cfg().sec.confirmOver) await this.needCode(actor, 'a.adjust', code);
+    const before = this.one('SELECT balance FROM users WHERE id = ?', id);
+    const r = this.tx(() => {
       const u = this.one('SELECT * FROM users WHERE id = ?', id);
       if (!u) fail('Игрок не найден');
       const sum = dir === 'debit' && all ? u.balance : Number(amount);
@@ -474,6 +526,25 @@ export class Bank {
       this.run('UPDATE users SET balance = balance + ? WHERE id = ?', dir === 'debit' ? -sum : sum, id);
       this.logTx(id, dir === 'debit' ? 'admin_debit' : 'admin_credit', dir === 'debit' ? -sum : sum, why);
       return { ok: true, amount: sum, balance: this.one('SELECT balance FROM users WHERE id = ?', id).balance };
+    });
+    this.audit(actor, `balance.${dir}`, id, { balance: before?.balance }, { balance: r.balance, amount: r.amount }, why);
+    return r;
+  }
+
+  // Партию отменили (админ закрыл стол): ставки возвращаются целиком, комиссии нет.
+  cancelGame({ ref, reason = '', actor }) {
+    if (this.one('SELECT 1 AS x FROM games WHERE ref = ?', ref)) return { ok: true, already: true };
+    return this.tx(() => {
+      const holds = this.all('SELECT user, amount FROM holds WHERE ref = ?', ref);
+      for (const h of holds) {
+        this.run('UPDATE users SET held = held - ?, balance = balance + ? WHERE id = ?', h.amount, h.amount, h.user);
+        this.logTx(h.user, 'release', h.amount, ref);
+      }
+      this.run('DELETE FROM holds WHERE ref = ?', ref);
+      const pot = holds.reduce((a, h) => a + h.amount, 0);
+      this.run("INSERT INTO games (ref, ts, n, stake, pot, rake, result, status) VALUES (?, ?, ?, ?, ?, 0, ?, 'cancelled')", ref, Date.now(), holds.length, holds.length ? Math.round(pot / holds.length) : 0, pot, JSON.stringify({ pot, rake: 0, payouts: {}, cancelled: true, reason }));
+      this.audit(actor, 'game.cancel', ref, { pot }, { refunded: holds.length }, reason);
+      return { ok: true, refunded: pot };
     });
   }
 
@@ -485,6 +556,7 @@ export class Bank {
     const id = `t${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса приложения Durak Master' });
     this.run('INSERT INTO topups (id, ts, provider, ext_id, amount, status, url) VALUES (?, ?, ?, ?, ?, ?, ?)', id, Date.now(), provider, inv.extId, amount, 'pending', inv.url || '');
+    this.audit(arguments[0].actor, 'topup.create', provider, null, { id, amount });
     this.walletCache = null;
     return { id, url: inv.url, amount };
   }
@@ -539,6 +611,7 @@ export class Bank {
     if (this.job()?.status === 'running') fail('Предыдущая рассылка ещё идёт');
     const total = this.one('SELECT COUNT(*) AS c FROM users WHERE banned = 0').c;
     const job = { id: Date.now(), text: msg, button: !!button, total, sent: 0, failed: 0, cursor: 0, status: 'running', started: Date.now(), wait: 0 };
+    this.audit(arguments[0].actor, 'broadcast', '', null, { total }, msg.slice(0, 200));
     this.saveJob(job);
     await this.wake(Date.now() + 200);
     return { job };
@@ -581,18 +654,23 @@ export class Bank {
     const id = `w${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const status = this.tx(() => {
       const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
-      if (u.banned) fail('Аккаунт заблокирован', 'banned');
+      const why = this.blockReason(u, 'withdraw');
+      if (why) fail(why, 'blocked');
+      if (cfg.kyc.withdrawOver > 0 && amount >= cfg.kyc.withdrawOver && u.kyc !== 'approved') fail(`Вывод от ${fmt(cfg.kyc.withdrawOver)} $ — после верификации. Пришлите боту фото паспорта и селфи с ним`, 'kyc');
+      if (cfg.promoWager > 0 && u.bonus > 0 && u.turnover < u.bonus * cfg.promoWager) fail(`Бонусы по промокодам выводятся после игры: сыграйте ставками ещё на ${fmt(u.bonus * cfg.promoWager - u.turnover)} $`, 'wager');
       if (u.balance < amount + fee) fail(`Недостаточно средств: нужно ${fmt(amount + fee)} $ (вывод ${fmt(amount)} $ и комиссия ${fmt(fee)} $)`, 'funds');
       if (cfg.turnoverRatio > 0 && u.turnover < u.deposited * cfg.turnoverRatio) fail(`Сначала сыграйте на сумму пополнений: оборот ${fmt(u.turnover)} из ${fmt(u.deposited * cfg.turnoverRatio)} $`, 'turnover');
       const day = this.one("SELECT COALESCE(SUM(amount), 0) AS s FROM withdrawals WHERE user = ? AND ts > ? AND status != 'failed' AND status != 'rejected'", user.id, Date.now() - DAY).s;
       if (day + amount > cfg.withdraw.dailyLimit) fail(`Суточный лимит вывода ${fmt(cfg.withdraw.dailyLimit)} $`, 'limit');
-      const st = amount > cfg.withdraw.autoLimit ? 'review' : 'processing'; // крупные выводы подтверждает владелец
+      const risk = this.withdrawRisk(u, amount);
+      const st = amount > cfg.withdraw.autoLimit || risk ? 'review' : 'processing'; // крупные и подозрительные выводы подтверждает владелец
       this.run('UPDATE users SET balance = balance - ? WHERE id = ?', amount + fee, user.id);
-      this.run('INSERT INTO withdrawals (id, ts, user, provider, amount, fee, status) VALUES (?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, amount, fee, st);
+      this.run('INSERT INTO withdrawals (id, ts, user, provider, amount, fee, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, amount, fee, st, risk ? `проверка: ${risk}`.slice(0, 200) : '');
       this.logTx(user.id, 'withdraw', -(amount + fee), id);
       return st;
     });
     if (status === 'processing') await this.payout(id);
+    else this.tellOwner(`💸 Вывод на проверке: ${fmt(amount)} $ от ${user.name} (${user.id}). Админка → Выводы`);
     const w = this.one('SELECT status, note FROM withdrawals WHERE id = ?', id);
     return { id, amount, fee, status: w.status, note: w.note };
   }
@@ -627,9 +705,12 @@ export class Bank {
     });
   }
 
-  async withdrawalAction({ id, action }) {
+  async withdrawalAction({ id, action, reason = '', actor, code }) {
     const w = this.one('SELECT * FROM withdrawals WHERE id = ?', id);
     if (!w) fail('Вывод не найден');
+    if (this.cfg().kill.on && ['approve', 'retry'].includes(action)) fail('Включена «пауза всего»: выплаты остановлены');
+    if (action === 'approve' && w.amount >= this.cfg().sec.confirmOver) await this.needCode(actor, 'a.withdrawal', code);
+    this.audit(actor, `withdrawal.${action}`, w.user, { id, status: w.status, amount: w.amount }, null, reason);
     if (action === 'approve') {
       if (w.status !== 'review') fail('Вывод не ждёт подтверждения');
       this.run("UPDATE withdrawals SET status = 'processing' WHERE id = ?", id);
@@ -639,7 +720,8 @@ export class Bank {
       await this.payout(id);
     } else if (action === 'reject') {
       if (w.status !== 'review') fail('Отклонить можно только вывод на подтверждении');
-      this.refundWithdrawal(id, 'отклонено владельцем', 'rejected');
+      this.refundWithdrawal(id, reason ? `отклонено: ${reason}` : 'отклонено владельцем', 'rejected');
+      if (reason) await sendMessage(this.env, w.user, `Вывод ${fmt(w.amount)} $ отклонён: ${reason}. Деньги вернулись на баланс.`);
     } else if (action === 'refund') {
       if (w.status !== 'processing') fail('Вернуть можно только вывод в обработке');
       this.refundWithdrawal(id, 'возвращено владельцем');
@@ -649,8 +731,8 @@ export class Bank {
 
   withdrawalList(status) {
     const rows = status
-      ? this.all('SELECT w.*, u.name FROM withdrawals w LEFT JOIN users u ON u.id = w.user WHERE w.status = ? ORDER BY w.ts DESC LIMIT 100', status)
-      : this.all('SELECT w.*, u.name FROM withdrawals w LEFT JOIN users u ON u.id = w.user ORDER BY w.ts DESC LIMIT 100');
+      ? this.all('SELECT w.*, u.name, u.kyc, u.created AS user_created, u.frozen, u.watch FROM withdrawals w LEFT JOIN users u ON u.id = w.user WHERE w.status = ? ORDER BY w.ts DESC LIMIT 100', status)
+      : this.all("SELECT w.*, u.name, u.kyc, u.created AS user_created, u.frozen, u.watch FROM withdrawals w LEFT JOIN users u ON u.id = w.user ORDER BY CASE WHEN w.status IN ('review', 'processing') THEN 0 ELSE 1 END, w.ts DESC LIMIT 100");
     return { items: rows };
   }
 
@@ -729,13 +811,23 @@ export class Bank {
     return { byKind, total, day, shareOfRake: rake ? Math.round((total / rake) * 1000) / 10 : null };
   }
 
-  users({ q = '', limit = 30 }) {
-    const lim = Math.min(Math.max(Number(limit) || 30, 1), 100);
+  users({ q = '', limit = 50, filter = 'all' }) {
+    const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
     const term = String(q).trim();
+    const where = {
+      all: '1', banned: '(banned = 1 OR ban_until > ?)', frozen: 'frozen = 1', watch: 'watch = 1', kyc: "kyc = 'pending'", flagged: "id IN (SELECT user FROM alerts WHERE status = 'open')", balance: 'balance + held > 0', new: 'created > ?',
+    }[filter] || '1';
+    const args = filter === 'banned' || filter === 'new' ? [filter === 'new' ? Date.now() - 86_400_000 : Date.now()] : [];
     const rows = term
-      ? this.all('SELECT * FROM users WHERE id = ? OR name LIKE ? ORDER BY turnover DESC LIMIT ?', Number(term) || -1, `%${term}%`, lim)
-      : this.all('SELECT * FROM users ORDER BY turnover DESC, last_seen DESC LIMIT ?', lim);
-    return { items: rows.map((u) => ({ id: u.id, name: u.name, balance: u.balance, held: u.held, games: u.games, wins: u.wins, turnover: u.turnover, net: u.won - u.turnover, deposited: u.deposited, withdrawn: u.withdrawn, banned: !!u.banned, adult: !!u.adult, lastSeen: u.last_seen })) };
+      ? this.all(`SELECT * FROM users WHERE (id = ? OR name LIKE ?) AND ${where} ORDER BY last_seen DESC LIMIT ?`, Number(term) || -1, `%${term}%`, ...args, lim)
+      : this.all(`SELECT * FROM users WHERE ${where} ORDER BY last_seen DESC LIMIT ?`, ...args, lim);
+    const flagged = new Set(this.all("SELECT DISTINCT user FROM alerts WHERE status = 'open'").map((r) => r.user));
+    return {
+      items: rows.map((u) => ({
+        id: u.id, name: u.name, balance: u.balance, held: u.held, games: u.games, wins: u.wins, turnover: u.turnover, net: u.won - u.turnover, deposited: u.deposited, withdrawn: u.withdrawn,
+        banned: !!u.banned || u.ban_until > Date.now(), frozen: !!u.frozen, watch: !!u.watch, kyc: u.kyc, adult: !!u.adult, lastSeen: u.last_seen, created: u.created, flagged: flagged.has(u.id),
+      })),
+    };
   }
 
   userDetail(id) {
@@ -743,18 +835,30 @@ export class Bank {
     if (!u) fail('Игрок не найден');
     return {
       user: { ...u, net: u.won - u.turnover },
-      tx: this.all('SELECT ts, kind, amount, balance, ref FROM tx WHERE user = ? ORDER BY id DESC LIMIT 40', id),
-      deposits: this.all('SELECT id, ts, provider, amount, fee, status FROM deposits WHERE user = ? ORDER BY ts DESC LIMIT 20', id),
+      tx: this.all('SELECT ts, kind, amount, balance, ref FROM tx WHERE user = ? ORDER BY id DESC LIMIT 60', id),
+      deposits: this.all('SELECT id, ts, provider, amount, fee, status, paid_amount FROM deposits WHERE user = ? ORDER BY ts DESC LIMIT 20', id),
       withdrawals: this.all('SELECT id, ts, provider, amount, fee, status, note FROM withdrawals WHERE user = ? ORDER BY ts DESC LIMIT 20', id),
+      games: this.all('SELECT gp.ref, gp.ts, gp.place, gp.n, gp.stake, gp.prize, g.status FROM game_players gp LEFT JOIN games g ON g.ref = gp.ref WHERE gp.user = ? ORDER BY gp.ts DESC LIMIT 30', id),
+      boosts: this.all('SELECT ts, ref, kind, price FROM boosts WHERE user = ? ORDER BY id DESC LIMIT 30', id),
+      ips: this.all('SELECT ip, first, last, hits, (SELECT COUNT(DISTINCT user) - 1 FROM ips x WHERE x.ip = i.ip) AS others FROM ips i WHERE user = ? ORDER BY last DESC LIMIT 20', id),
+      linked: this.all('SELECT DISTINCT b.user AS id, u.name, b.ip FROM ips a JOIN ips b ON a.ip = b.ip AND b.user != a.user LEFT JOIN users u ON u.id = b.user WHERE a.user = ? LIMIT 20', id),
+      alerts: this.all('SELECT * FROM alerts WHERE user = ? ORDER BY id DESC LIMIT 20', id),
+      complaints: this.all('SELECT c.*, a.name AS author_name FROM complaints c LEFT JOIN users a ON a.id = c.author WHERE c.user = ? ORDER BY c.id DESC LIMIT 20', id),
+      sanctions: this.all('SELECT * FROM sanctions WHERE user = ? ORDER BY id DESC LIMIT 20', id),
+      tickets: this.all('SELECT id, status, ts, updated, last, kyc FROM tickets WHERE user = ? ORDER BY id DESC LIMIT 10', id),
+      audit: this.all("SELECT ts, actor_name, op, before, after, note FROM audit WHERE target = ? ORDER BY id DESC LIMIT 30", String(id)),
+      promos: this.all('SELECT code, ts FROM promo_uses WHERE user = ? ORDER BY ts DESC LIMIT 10', id),
     };
   }
 
-  ban({ id, banned }) {
+  ban({ id, banned, actor, note = '' }) {
+    const u = this.one('SELECT banned FROM users WHERE id = ?', id);
     this.run('UPDATE users SET banned = ? WHERE id = ?', banned ? 1 : 0, id);
+    this.audit(actor, banned ? 'user.ban' : 'user.unban', id, { banned: u?.banned }, { banned: banned ? 1 : 0 }, note);
     return { ok: true };
   }
 
-  saveSettings(patch) {
+  saveSettings(patch, actor) {
     const cur = this.cfg();
     const next = merge(cur, patch || {});
     const num = (x, lo = 0) => typeof x === 'number' && Number.isFinite(x) && x >= lo;
@@ -762,11 +866,20 @@ export class Bank {
     if (!validBoosts(next.boosts)) fail('Цены бустов неверны: границы банка растут, последняя пустая, цены и шаги не отрицательные');
     if (!validSubscribe(next.subscribe)) fail('Каналы для подписки: @username или -100…, не больше 10');
     if (!validNotify(next.notify)) fail('Неверные настройки уведомлений');
+    const n = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+    if (!Array.isArray(next.operators) || next.operators.length > 20 || !next.operators.every((o) => /^\d{3,15}$/.test(String(o.id)) && Array.isArray(o.roles) && o.roles.every((r) => ROLES.includes(r)))) fail('Операторы: Telegram-id цифрами и роли из списка');
+    if (!['ipPerHour', 'accountsPerIp', 'withdrawDay', 'quickOutMinutes', 'winStreak', 'bigPot', 'newAccountHours'].every((k) => n(next.fraud?.[k]))) fail('Пороги антифрода — неотрицательные числа');
+    if (!n(next.kyc?.withdrawOver) || !n(next.promoWager) || !n(next.newAccountWithdrawHours) || !n(next.sec?.confirmOver)) fail('Некорректные числа в настройках');
+    if (!Array.isArray(next.chat?.badWords) || next.chat.badWords.length > 500 || !Array.isArray(next.replies) || next.replies.length > 30) fail('Слишком длинные списки');
+    next.chat.badWords = next.chat.badWords.map((w) => String(w).trim().toLowerCase().slice(0, 40)).filter(Boolean);
+    next.replies = next.replies.map((r) => String(r).trim().slice(0, 1000)).filter(Boolean);
     const ok = num(next.minStake, 10_000) && num(next.maxStake, next.minStake) && num(next.turnoverRatio)
       && num(next.deposit.min, 1) && num(next.deposit.max, next.deposit.min) && num(next.deposit.feePct) && next.deposit.feePct < 50 && num(next.deposit.feeFixed)
       && num(next.withdraw.min, 1) && num(next.withdraw.feePct) && next.withdraw.feePct < 50 && num(next.withdraw.feeFixed) && num(next.withdraw.autoLimit) && num(next.withdraw.dailyLimit);
     if (!ok) fail('Некорректные числа в настройках');
     this.setSetting('cfg', JSON.stringify(next));
+    const changed = Object.keys(next).filter((k) => JSON.stringify(cur[k]) !== JSON.stringify(next[k]));
+    if (changed.length) this.audit(actor, 'settings', changed.join(','), Object.fromEntries(changed.map((k) => [k, cur[k]])), Object.fromEntries(changed.map((k) => [k, next[k]])));
     return { cfg: next };
   }
 
@@ -778,3 +891,5 @@ export class Bank {
     return { ok: true };
   }
 }
+
+Object.assign(Bank.prototype, backoffice);
