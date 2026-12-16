@@ -40,5 +40,5 @@ jobs:
           # секрет webhook выводится из токена так же, как в server/src/bot.js
           SECRET=$(printf '%s' "${BOT_TOKEN}:webhook" | sha256sum | cut -d' ' -f1)
           api() { curl -fsS "https://api.telegram.org/bot${BOT_TOKEN}/$1" -H 'content-type: application/json' -d "$2" | jq -e '.ok' > /dev/null; }
-          api setWebhook "$(jq -nc --arg url "${SERVER_URL%/}/bot" --arg s "$SECRET" '{url: $url, secret_token: $s, allowed_updates: ["message"]}')"
+          api setWebhook "$(jq -nc --arg url "${SERVER_URL%/}/bot" --arg s "$SECRET" '{url: $url, secret_token: $s, allowed_updates: ["message", "callback_query"]}')"
           api setMyCommands '{"commands":[{"command":"start","description":"Открыть игру"}]}'

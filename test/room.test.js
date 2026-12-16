@@ -518,10 +518,10 @@ test('список столов: добавление, удаление и ср�
 // ---------- ставки ----------
 const $$ = (x) => Math.round(x * 1e6);
 
-test('платный стол: вход только с деньгами и подтверждённым возрастом, ставка замораживается, выход возвращает', async () => {
+test('платный стол: вход только с деньгами и принятым соглашением, ставка замораживается, выход возвращает', async () => {
   const h = harness(true);
   const none = await h.join(1, { seats: 2, stake: $$(1) });
-  assert.match(h.last(none, 'error').message, /18 лет/);
+  assert.match(h.last(none, 'error').message, /соглашение/);
   h.give(1, 0.5);
   const poor = await h.join(1, { seats: 2, stake: $$(1) });
   assert.match(h.last(poor, 'error').message, /Недостаточно средств/);

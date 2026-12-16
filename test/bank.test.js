@@ -45,9 +45,9 @@ test('деление банка: таблицы владельца и копей
   assert.equal(calcFee($(100), { feePct: 2, feeFixed: $(0.2) }), $(2.2));
 });
 
-test('ставка: нужен возраст 18+, хватать денег должно, повтор не задваивает, снятие возвращает', async () => {
+test('ставка: нужно принять соглашение, хватать денег должно, повтор не задваивает, снятие возвращает', async () => {
   const { bank, rpc } = makeBank();
-  await rejects(rpc('hold', { user: U(1), amount: $(1), ref: 'r1' }), /18 лет/);
+  await rejects(rpc('hold', { user: U(1), amount: $(1), ref: 'r1' }), /соглашение/);
   give(bank, 1, 0.5);
   await rejects(rpc('hold', { user: U(1), amount: $(1), ref: 'r1' }), /Недостаточно средств/);
   await rejects(rpc('hold', { user: U(1), amount: $(0.1), ref: 'r1' }), /Неверная ставка/);

@@ -20,11 +20,32 @@ async function call(env, method, body) {
   if (!res.ok) throw new Error(`${method}: ${res.status}`);
 }
 
+const bankRpc = async (env, body) => (await env.BANK.get(env.BANK.idFromName('main')).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify(body) })).json();
+
+// Документы лежат рядом с мини-приложением (web/legal).
+const legalUrl = (env, name) => new URL(`legal/${name}.html`, env.APP_URL).toString();
+const TERMS_TEXT = (env) => `Прежде чем играть, ознакомьтесь с документами:\n\n• Пользовательское соглашение: ${legalUrl(env, 'terms')}\n• Лицензионное соглашение: ${legalUrl(env, 'license')}\n• Политика конфиденциальности: ${legalUrl(env, 'privacy')}\n• Правила игры и платных столов: ${legalUrl(env, 'rules')}\n\nНажимая «Принимаю», вы подтверждаете, что вам исполнилось 18 лет, вы прочитали документы и согласны с ними.`;
+
+// Кнопка «Принимаю» под документами.
+async function acceptFromBot(update, env) {
+  const q = update.callback_query;
+  await call(env, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Спасибо! Приятной игры' }).catch(() => {});
+  if (!env.BANK) return;
+  await bankRpc(env, { op: 'terms', user: { id: q.from.id, name: q.from.first_name || 'Игрок', photo: '' } });
+  if (q.message) await call(env, 'editMessageReplyMarkup', { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  await call(env, 'sendMessage', { chat_id: q.from.id, text: '✅ Условия приняты. Нажмите кнопку, чтобы начать.', reply_markup: { inline_keyboard: [[{ text: 'Играть в дурака', web_app: { url: env.APP_URL } }]] } }).catch(() => {});
+}
+
 export async function handleUpdate(request, env) {
   if (!env.BOT_TOKEN || request.headers.get('x-telegram-bot-api-secret-token') !== (await webhookSecret(env.BOT_TOKEN))) {
     return new Response('forbidden', { status: 403 });
   }
-  const msg = (await request.json().catch(() => null))?.message;
+  const update = await request.json().catch(() => null);
+  if (update?.callback_query?.data === 'terms_ok') {
+    await acceptFromBot(update, env).catch(() => {});
+    return new Response('ok');
+  }
+  const msg = update?.message;
   const match = msg?.chat?.type === 'private' && typeof msg.text === 'string' ? msg.text.match(START) : null;
   if (match) {
     // /start <код стола> — приглашение: открываем сразу этот стол
@@ -33,6 +54,13 @@ export async function handleUpdate(request, env) {
     const name = msg.from?.first_name ? `Привет, ${msg.from.first_name}! ` : 'Привет! ';
     const keyboard = [[{ text: 'Играть в дурака', web_app: { url: url.toString() } }]];
     let channels = [];
+    if (env.BANK && msg.from) { // первый визит: сначала соглашения
+      const st = await bankRpc(env, { op: 'termsState', id: msg.from.id }).catch(() => ({ accepted: true }));
+      if (!st.accepted) {
+        await call(env, 'sendMessage', { chat_id: msg.chat.id, text: `${name}${TERMS_TEXT(env)}`, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '✅ Принимаю', callback_data: 'terms_ok' }]] } }).catch(() => {});
+        return new Response('ok');
+      }
+    }
     if (env.BANK) { // кнопки обязательных каналов: подписка нужна, чтобы играть
       try {
         const cfg = await (await env.BANK.get(env.BANK.idFromName('main')).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'pubCfg' }) })).json();

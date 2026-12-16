@@ -88,20 +88,19 @@ test('ограничения: заморозка, временный бан, л�
   assert.deepEqual((await a('a.user', { id: 1 })).sanctions.map((s) => s.kind), ['clear', 'tempban', 'limit']);
 });
 
-test('KYC: фото боту → на проверке; крупный вывод только после одобрения', async () => {
-  const { bank, a, p } = makeBank();
-  give(bank, 1, 500);
-  old(bank, 1);
-  await a('a.settings', { patch: { kyc: { withdrawOver: $(100) } } });
-  await assert.rejects(p('withdraw', { user: U(1), provider: 'cryptobot', amount: $(150) }), /после верификации/);
-  assert.equal((await p('withdraw', { user: U(1), provider: 'cryptobot', amount: $(20) })).status, 'done', 'мелкий вывод без проверки');
-  const t = await p('ticketIn', { user: U(1), text: 'паспорт', file: 'FILE1', kind: 'photo' });
-  assert.equal(t.isNew, true);
-  assert.equal(bank.one('SELECT kyc FROM users WHERE id = 1').kyc, 'pending');
-  assert.equal((await a('a.users', { filter: 'kyc' })).items.length, 1);
-  await a('a.kyc', { id: 1, status: 'approved' });
-  assert.match(tg.sent.at(-1).text, /Верификация пройдена/);
-  assert.equal((await p('withdraw', { user: U(1), provider: 'cryptobot', amount: $(150) })).status, 'review', 'больше автолимита — на ручную проверку, но уже можно');
+test('соглашение: без принятия нельзя ставить и покупать, принятие записывает версию', async () => {
+  const { bank, p } = makeBank();
+  bank.touch(U(1));
+  bank.run('UPDATE users SET balance = ? WHERE id = 1', $(5));
+  await assert.rejects(p('hold', { user: U(1), amount: $(1), ref: 'r:1' }), /соглашение/);
+  assert.equal((await p('termsState', { id: 1 })).accepted, false);
+  const r = await p('terms', { user: U(1) });
+  assert.match(r.version, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal((await p('termsState', { id: 1 })).accepted, true);
+  assert.equal(bank.me(U(1)).terms, true);
+  await p('hold', { user: U(1), amount: $(1), ref: 'r:1' });
+  const t = await p('ticketIn', { user: U(1), text: 'фото', file: 'F', kind: 'photo' });
+  assert.equal(t.isNew, true, 'файлы боту просто попадают в поддержку');
 });
 
 test('антифрод: IP, вывод сразу после пополнения, новые аккаунты, серия побед, связанные аккаунты', async () => {

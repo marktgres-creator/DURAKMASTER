@@ -1,4 +1,4 @@
-// Бэк-офис банка: аудит, антифрод, KYC, санкции, поддержка, жалобы, промокоды, отчёты, честность раздач,
+// Бэк-офис банка: аудит, антифрод, санкции, поддержка, жалобы, промокоды, отчёты, честность раздач,
 // kill switch и очистка данных. Методы подмешиваются в класс Bank (this.one/all/run/tx/cfg — оттуда).
 import { fail } from './errors.js';
 import { MICRO, fmt } from './money.js';
@@ -40,7 +40,7 @@ export const BO_COLUMNS = [
   ['users', 'frozen INTEGER NOT NULL DEFAULT 0'], ['users', "kyc TEXT NOT NULL DEFAULT 'none'"], ['users', "kyc_note TEXT NOT NULL DEFAULT ''"],
   ['users', 'watch INTEGER NOT NULL DEFAULT 0'], ['users', "note TEXT NOT NULL DEFAULT ''"], ['users', 'max_stake INTEGER NOT NULL DEFAULT 0'],
   ['users', 'no_boosts INTEGER NOT NULL DEFAULT 0'], ['users', 'ban_until INTEGER NOT NULL DEFAULT 0'], ['users', 'warns INTEGER NOT NULL DEFAULT 0'],
-  ['users', 'bonus INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'bonus INTEGER NOT NULL DEFAULT 0'], ['users', "terms_v TEXT NOT NULL DEFAULT ''"], ['users', 'terms_at INTEGER NOT NULL DEFAULT 0'],
   ['games', "seed TEXT NOT NULL DEFAULT ''"], ['games', "commit_hash TEXT NOT NULL DEFAULT ''"], ['games', "status TEXT NOT NULL DEFAULT 'done'"], ['games', 'deck_size INTEGER NOT NULL DEFAULT 0'],
   ['deposits', 'paid_amount INTEGER NOT NULL DEFAULT -1'],
 ];
@@ -50,15 +50,13 @@ const RULE_NAMES = {
   ip_many: 'Много IP за час', ip_shared: 'Несколько аккаунтов с одного IP', withdraw_day: 'Крупные выводы за сутки', quick_out: 'Пополнил и сразу выводит',
   win_streak: 'Серия побед подряд', big_win_new: 'Новый аккаунт выиграл крупный банк', linked_match: 'Связанные аккаунты за одним столом', manual: 'Отмечен вручную',
 };
-const KYC = ['none', 'pending', 'approved', 'rejected', 'more'];
-const KYC_TEXT = { approved: '✅ Верификация пройдена. Спасибо!', rejected: '❌ Верификация не пройдена.', more: '📎 Для верификации нужны дополнительные документы.' };
 
 // Какие роли нужны для операций админки (владелец может всё).
 export const OP_ROLE = {
   'a.summary': null, 'a.badges': null, 'a.users': 'players', 'a.user': 'players', 'a.withdrawals': 'withdrawals', 'a.withdrawal': 'withdrawals', 'a.settings': 'settings', 'a.ban': 'players',
   'a.probe': 'money', 'a.plog': 'money', 'a.credit': 'money', 'a.adjust': 'money', 'a.topup': 'money', 'a.topups': 'money', 'a.topupCheck': 'money',
   'a.broadcast': 'settings', 'a.broadcastStatus': 'settings', 'a.broadcastCancel': 'settings',
-  'a.audit': 'settings', 'a.alerts': 'players', 'a.alertResolve': 'players', 'a.userEdit': 'players', 'a.kyc': 'players', 'a.sanction': 'players', 'a.flag': 'players',
+  'a.audit': 'settings', 'a.alerts': 'players', 'a.alertResolve': 'players', 'a.userEdit': 'players', 'a.sanction': 'players', 'a.flag': 'players',
   'a.complaints': 'support', 'a.complaintResolve': 'support', 'a.tickets': 'support', 'a.ticket': 'support', 'a.ticketReply': 'support', 'a.ticketClose': 'support',
   'a.promos': 'money', 'a.promoCreate': 'money', 'a.promoToggle': 'money', 'a.pnl': 'money', 'a.dash': null, 'a.boostEcon': 'money', 'a.games': 'tables', 'a.rng': 'tables',
   'a.recon': 'money', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
@@ -231,7 +229,7 @@ export const backoffice = {
     }
   },
 
-  // ---- карточка игрока: правки, KYC, санкции ----
+  // ---- карточка игрока: правки и санкции ----
   userEdit({ id, patch = {}, actor }) {
     const u = this.one('SELECT * FROM users WHERE id = ?', id);
     if (!u) fail('Игрок не найден');
@@ -243,16 +241,6 @@ export const backoffice = {
     if (!keys.length) return { ok: true };
     this.run(`UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => next[k]), id);
     this.audit(actor, 'user.edit', id, Object.fromEntries(keys.map((k) => [k, u[k]])), next, patch.reason || '');
-    return { ok: true };
-  },
-
-  async kycSet({ id, status, note = '', actor }) {
-    if (!KYC.includes(status)) fail('Неизвестный статус');
-    const u = this.one('SELECT kyc, kyc_note FROM users WHERE id = ?', id);
-    if (!u) fail('Игрок не найден');
-    this.run('UPDATE users SET kyc = ?, kyc_note = ? WHERE id = ?', status, clip(note, 300), id);
-    this.audit(actor, 'user.kyc', id, { kyc: u.kyc }, { kyc: status }, note);
-    if (KYC_TEXT[status]) await sendMessage(this.env, id, `${KYC_TEXT[status]}${note ? `\n${note}` : ''}`);
     return { ok: true };
   },
 
@@ -318,7 +306,7 @@ export const backoffice = {
 
   // ---- поддержка: сообщения боту превращаются в обращения ----
   ticketIn({ user, text = '', file = '', kind = '' }) {
-    const u = this.touch(user);
+    this.touch(user);
     const now = Date.now();
     let t = this.one("SELECT * FROM tickets WHERE user = ? AND status != 'closed' ORDER BY id DESC LIMIT 1", user.id);
     const isNew = !t;
@@ -329,20 +317,19 @@ export const backoffice = {
     const docs = !!file && ['photo', 'document'].includes(kind);
     this.run('INSERT INTO ticket_msgs (ticket, ts, admin, text, file, kind) VALUES (?, ?, 0, ?, ?, ?)', t.id, now, clip(text, 2000), clip(file, 300), clip(kind, 20));
     this.run("UPDATE tickets SET status = 'open', updated = ?, last = ?, kyc = MAX(kyc, ?) WHERE id = ?", now, clip(text || (docs ? '📎 файл' : ''), 200), docs ? 1 : 0, t.id);
-    if (docs && ['none', 'more', 'rejected'].includes(u.kyc)) this.run("UPDATE users SET kyc = 'pending' WHERE id = ?", user.id);
     if (isNew) this.tellOwner(`💬 Новое обращение #${t.id} от ${user.name} (${user.id}): ${clip(text || (docs ? 'файл' : ''), 200)}`);
     return { ok: true, ticket: t.id, isNew };
   },
 
   ticketList({ status = 'open' }) {
     return {
-      items: this.all(`SELECT t.*, u.name, u.kyc FROM tickets t LEFT JOIN users u ON u.id = t.user ${status === 'all' ? '' : 'WHERE t.status = ?'} ORDER BY t.updated DESC LIMIT 200`, ...(status === 'all' ? [] : [status])),
+      items: this.all(`SELECT t.*, u.name FROM tickets t LEFT JOIN users u ON u.id = t.user ${status === 'all' ? '' : 'WHERE t.status = ?'} ORDER BY t.updated DESC LIMIT 200`, ...(status === 'all' ? [] : [status])),
       replies: this.cfg().replies,
     };
   },
 
   ticketView({ id }) {
-    const t = this.one('SELECT t.*, u.name, u.kyc, u.balance FROM tickets t LEFT JOIN users u ON u.id = t.user WHERE t.id = ?', id);
+    const t = this.one('SELECT t.*, u.name, u.balance FROM tickets t LEFT JOIN users u ON u.id = t.user WHERE t.id = ?', id);
     if (!t) fail('Обращение не найдено');
     return { ticket: t, messages: this.all('SELECT * FROM ticket_msgs WHERE ticket = ? ORDER BY id', id), replies: this.cfg().replies };
   },
@@ -435,12 +422,12 @@ export const backoffice = {
     for (const r of this.all(`SELECT ${sqlDay('ts')} AS day, SUM(amount) AS s FROM deposits WHERE status = 'paid' AND ts > ? GROUP BY day`, since)) (rows[r.day] ||= { day: r.day }).deposits = r.s;
     for (const r of this.all(`SELECT ${sqlDay('done')} AS day, SUM(amount) AS s FROM withdrawals WHERE status = 'done' AND done > ? GROUP BY day`, since)) (rows[r.day] ||= { day: r.day }).withdrawals = r.s;
     const list = Object.values(rows).map((r) => {
-      const x = { day: r.day, rake: r.rake || 0, boost: r.boost || 0, deposit_fee: r.deposit_fee || 0, withdraw_fee: r.withdraw_fee || 0, promo: r.promo || 0, cost: r.cost || 0, deposits: r.deposits || 0, withdrawals: r.withdrawals || 0 };
-      x.net = x.rake + x.boost + x.deposit_fee + x.withdraw_fee + x.promo - x.cost;
+      const x = { day: r.day, rake: r.rake || 0, boost: r.boost || 0, shop: r.shop || 0, deposit_fee: r.deposit_fee || 0, withdraw_fee: r.withdraw_fee || 0, promo: r.promo || 0, cost: r.cost || 0, deposits: r.deposits || 0, withdrawals: r.withdrawals || 0 };
+      x.net = x.rake + x.boost + x.shop + x.deposit_fee + x.withdraw_fee + x.promo - x.cost;
       return x;
     }).sort((a, b) => b.day.localeCompare(a.day));
     const sum = (k) => list.reduce((a, r) => a + r[k], 0);
-    return { days: list, total: Object.fromEntries(['rake', 'boost', 'deposit_fee', 'withdraw_fee', 'promo', 'cost', 'net', 'deposits', 'withdrawals'].map((k) => [k, sum(k)])) };
+    return { days: list, total: Object.fromEntries(['rake', 'boost', 'shop', 'deposit_fee', 'withdraw_fee', 'promo', 'cost', 'net', 'deposits', 'withdrawals'].map((k) => [k, sum(k)])) };
   },
 
   // Главный экран: заработали, играют, уходят, платят, ломают.

@@ -63,8 +63,7 @@ const ADMIN = {
   broadcast: ['a.broadcast', (b) => ({ text: String(b.text || ''), button: b.button !== false, test: b.test === true })], 'broadcast/status': ['a.broadcastStatus'], 'broadcast/cancel': ['a.broadcastCancel'],
   audit: ['a.audit'], alerts: ['a.alerts'], 'alert/resolve': ['a.alertResolve', (b) => ({ id: Number(b.id), note: String(b.note || ''), unfreeze: b.unfreeze === true })],
   flag: ['a.flag', (b) => ({ id: Number(b.id), note: String(b.note || '') })],
-  'user/edit': ['a.userEdit', (b) => ({ id: Number(b.id), patch: b.patch || {} })], kyc: ['a.kyc', (b) => ({ id: Number(b.id), status: String(b.status), note: String(b.note || '') })],
-  sanction: ['a.sanction', (b) => ({ id: Number(b.id), kind: String(b.kind), value: b.kind === 'limit' ? money(b.value) : Number(b.value) || 0, note: String(b.note || '') })],
+  'user/edit': ['a.userEdit', (b) => ({ id: Number(b.id), patch: b.patch || {} })], sanction: ['a.sanction', (b) => ({ id: Number(b.id), kind: String(b.kind), value: b.kind === 'limit' ? money(b.value) : Number(b.value) || 0, note: String(b.note || '') })],
   complaints: ['a.complaints'], 'complaint/resolve': ['a.complaintResolve', (b) => ({ id: Number(b.id), resolution: String(b.resolution || '') })],
   tickets: ['a.tickets'], ticket: ['a.ticket', (b) => ({ id: Number(b.id) })], 'ticket/reply': ['a.ticketReply', (b) => ({ id: Number(b.id), text: String(b.text || ''), close: b.close === true })],
   'ticket/close': ['a.ticketClose', (b) => ({ id: Number(b.id) })],
@@ -99,12 +98,20 @@ async function api(request, env, url) {
       const cfg = await (await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'pubCfg' }) })).json();
       return json({ needSub: await needSub(env, user, cfg.subscribe, true) });
     }
-    case 'adult': return rpc(env, { op: 'adult', user: u });
+    case 'adult': case 'terms': return rpc(env, { op: 'terms', user: u });
     case 'history': return rpc(env, { op: 'history', user: u });
     case 'deposit': return rpc(env, { op: 'deposit', user: u, provider: String(body.provider), amount: money(body.amount) });
     case 'deposit/check': return rpc(env, { op: 'depositCheck', user: u, id: String(body.id) });
     case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount) });
     case 'promo': return rpc(env, { op: 'promo', user: u, code: String(body.code || '') });
+    case 'shop': return rpc(env, { op: 'shop', user: u });
+    case 'buy': return rpc(env, { op: 'buy', user: u, item: String(body.item || '') });
+    case 'equip': return rpc(env, { op: 'equip', user: u, kind: String(body.kind || ''), item: String(body.item || '') });
+    case 'emoset': return rpc(env, { op: 'emoset', user: u, list: Array.isArray(body.list) ? body.list.slice(0, 20).map(String) : [] });
+    case 'pin': return rpc(env, { op: 'pin', user: u, id: String(body.id || '') });
+    case 'tophide': return rpc(env, { op: 'topHide', user: u, hide: body.hide === true });
+    case 'achievements': return rpc(env, { op: 'achievements', user: u });
+    case 'top': return rpc(env, { op: 'top', kind: String(body.kind || 'won'), period: String(body.period || 'week'), viewer: user.id });
     default: break;
   }
   if (!path.startsWith('admin/')) return json({ error: 'Не найдено' }, 404);

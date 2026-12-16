@@ -2,7 +2,11 @@ import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards, fi
 import { verifyInitData } from './auth.js';
 import { missingChannels, sendMessage, appButton, maskBad } from './tg.js';
 import { fairDeck, newSeed, sha256hex } from './fair.js';
+import { FREE_EMOTES } from './shop.js';
 import { fmt } from './money.js';
+
+// В соединении храним только самое нужное: у вложения WebSocket предел 2 КБ.
+const slim = (u) => ({ id: u.id, name: u.name, photo: u.photo || '' });
 
 // Ошибка «сначала подпишитесь»: клиент покажет экран с каналами.
 class NeedSub extends Error {
@@ -230,7 +234,14 @@ export class Room {
         ref: `${room.id}:${room.round}`, draw: g.loser === null, order: finishOrder(g).map((seat) => room.players[seat].id),
         players: room.players.map(({ id, name, photo }) => ({ id, name, photo })),
         seed: room.fair?.seed || '', commit: room.fair?.commit || '', deckSize: room.opts.deckSize,
+        opts: { seats: room.opts.seats, deckSize: room.opts.deckSize, transfer: room.opts.transfer },
       });
+      // достижения и редкие эмоции: каждому — своё сообщение, новые эмоции сразу доступны за столом
+      for (const [id, rw] of Object.entries(r.rewards || {})) {
+        const p = room.players.find((x) => String(x.id) === String(id));
+        if (p && rw.drop?.startsWith('emo:')) p.emo = [...new Set([...(p.emo || FREE_EMOTES), rw.drop.slice(4)])];
+        this.sendEach((uid) => (String(uid) === String(id) ? { type: 'reward', ...rw } : null));
+      }
       room.result = { stake: room.opts.stake, pot: r.pot, rake: r.rake, prizes: room.players.map((p) => r.payouts[p.id] ?? 0) };
       room.settleRetry = false;
     } catch {
@@ -450,7 +461,7 @@ export class Room {
         const stop = await this.stopped();
         if (stop) throw new Error(stop);
       }
-      if (msg.type === 'react') return this.react(user, seat, msg.id);
+      if (msg.type === 'react') return this.react(user, seat, msg.id, room);
       if (msg.type === 'perk') return await this.perk(room, ws, user, seat, msg);
       if (msg.type === 'profile') return await this.profile(ws, room, msg.seat);
 
@@ -490,7 +501,11 @@ export class Room {
     const room = await this.load();
     room.id ||= this.roomId || crypto.randomUUID();
     room.dropAt = room.dropAt.filter((d) => d.id !== user.id); // вернулся вовремя
-    if (room.players.some((p) => p.id === user.id)) {
+    const cos = this.env.BANK ? await this.bank('cosmetics', { id: user.id }).catch(() => null) : null;
+    if (cos) Object.assign(user, { cos: { frame: cos.frame, pin: cos.pin }, emo: cos.allowed });
+    const seated = room.players.find((p) => p.id === user.id);
+    if (seated && cos) Object.assign(seated, { cos: user.cos, emo: user.emo });
+    if (seated) {
       // уже за столом: ход и его таймер не трогаем
       await this.ctx.storage.put('room', room);
       await this.schedule(room);
@@ -508,12 +523,12 @@ export class Room {
       if (room.opts.stake > 0) await this.bank('hold', { user, amount: room.opts.stake, ref: this.holdRef(room) });
       const others = room.players.map((p) => p.id);
       room.players.push(user);
-      ws.serializeAttachment(user); // уже за столом: уведомления ниже не должны прийти ему самому
+      ws.serializeAttachment(slim(user)); // уже за столом: уведомления ниже не должны прийти ему самому
       if (room.players.length === room.opts.seats) await this.startGame(room);
       else if (others.length) this.notify(room, 'join', others, `👤 ${user.name} сел за ваш стол — ${room.players.length} из ${room.opts.seats}. Игра начнётся, когда соберутся все${room.players.length >= 2 ? ' или создатель нажмёт «Начать»' : ''}.`);
       await this.save(room);
     }
-    ws.serializeAttachment(user);
+    ws.serializeAttachment(slim(user));
     const log = (await this.ctx.storage.get('chat')) || [];
     ws.send(JSON.stringify({ type: 'chatlog', messages: log.map((e) => this.chatView(room, e, user.id)) }));
     this.broadcast(room);
@@ -607,8 +622,9 @@ export class Room {
     return { seat: room.players.findIndex((p) => p.id === e.by), name: e.name, text: e.text, t: e.t, mine: e.by === viewerId };
   }
 
-  react(user, seat, id) {
-    if (!REACTIONS.includes(id)) throw new Error('Неизвестная реакция');
+  react(user, seat, id, room) {
+    const mine = room?.players[seat]?.emo || FREE_EMOTES;
+    if (!mine.includes(id)) throw new Error(REACTIONS.includes(id) || FREE_EMOTES.includes(id) ? 'Эта эмоция недоступна' : 'Неизвестная реакция');
     if (!this.throttle(user.id, 'react')) return;
     this.sendEach(() => ({ type: 'reaction', seat, id }));
   }
@@ -618,8 +634,10 @@ export class Room {
     for (const ws of this.ctx.getWebSockets()) {
       const user = ws.deserializeAttachment();
       if (!user) continue;
+      const msg = make(user.id);
+      if (!msg) continue;
       try {
-        ws.send(JSON.stringify(make(user.id)));
+        ws.send(JSON.stringify(msg));
       } catch {
         // соединение уже закрыто
       }
@@ -627,7 +645,7 @@ export class Room {
   }
 
   broadcast(room) {
-    const people = room.players.map((p) => ({ name: p.name, photo: p.photo, gone: !!p.gone }));
+    const people = room.players.map((p) => ({ name: p.name, photo: p.photo, gone: !!p.gone, frame: p.cos?.frame || '', pin: p.cos?.pin || '' }));
     const over = !!room.game?.over;
     for (const ws of this.ctx.getWebSockets()) {
       const user = ws.deserializeAttachment();
