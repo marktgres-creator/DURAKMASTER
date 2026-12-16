@@ -14,6 +14,14 @@ export const PACKS = {
   party: { title: 'Праздник', price: $(0.5), emotes: ['p_party', 'p_bottle', 'p_gift', 'p_fireworks', 'p_gem', 'p_star', 'p_rocket', 'p_cake'] },
   troll: { title: 'Тролль', price: $(0.5), emotes: ['t_nerd', 't_eyes', 't_zip', 't_yawn', 't_clown', 't_cap', 't_money', 't_ninja'] },
   royal: { title: 'Королевский (анимированный)', price: $(1.5), emotes: ['y_crown', 'y_gem', 'y_trophy', 'y_fire', 'y_heart', 'y_star', 'y_bolt', 'y_moon'], fx: true },
+  food: { title: 'Вкусняшки', price: $(0.3), coins: 600, emotes: ['f_pizza', 'f_burger', 'f_sushi', 'f_donut', 'f_popcorn', 'f_pepper', 'f_coffee', 'f_beer'] },
+  sport: { title: 'Спорт', price: $(0.3), coins: 600, emotes: ['s_ball', 's_basket', 's_box', 's_target', 's_medal', 's_racket', 's_bowling', 's_flag'] },
+  love: { title: 'Нежности', price: $(0.3), coins: 600, emotes: ['l_cupid', 'l_kiss', 'l_rose', 'l_letter', 'l_hug', 'l_wink', 'l_hearts', 'l_hands'] },
+  space: { title: 'Космос', price: $(0.5), coins: 1000, emotes: ['o_planet', 'o_ufo', 'o_comet', 'o_astro', 'o_earth', 'o_scope', 'o_galaxy', 'o_rocket'] },
+  spooky: { title: 'Жуть', price: $(0.5), coins: 1000, emotes: ['h_pumpkin', 'h_web', 'h_bat', 'h_zombie', 'h_vampire', 'h_crystal', 'h_candle', 'h_skull'] },
+  meme: { title: 'Мемы', price: $(0.5), coins: 1000, emotes: ['m_moai', 'm_nails', 'm_melt', 'm_tear', 'm_huff', 'm_boom', 'm_mono', 'm_facepalm'] },
+  neon: { title: 'Неон (анимированный)', price: $(1.5), emotes: ['n_music', 'n_rainbow', 'n_dizzy', 'n_cyclone', 'n_sparkles', 'n_bomb', 'n_collision', 'n_eye'], fx: true },
+  vip: { title: 'VIP (за статус «Золото»)', price: null, vip: 3, emotes: ['v_diamond', 'v_crown', 'v_champagne', 'v_cigar', 'v_yacht', 'v_ring', 'v_moneybag', 'v_key'] },
   rare: { title: 'Редкие', price: null, emotes: ['r_dragon', 'r_alien', 'r_shark', 'r_wizard', 'r_slot', 'r_clover', 'r_ghost', 'r_trophy'] },
 };
 export const FREE_PACKS = Object.keys(PACKS).filter((k) => PACKS[k].price === 0);
@@ -37,6 +45,16 @@ export const ITEMS = [
   item('face_gold', 'face', 'Золотые', null, { ach: 'turnover1000' }),
   item('frame_none', 'frame', 'Без рамки'), item('frame_silver', 'frame', 'Серебро', $(0.3)), item('frame_gold', 'frame', 'Золото', $(0.8)), item('frame_neon', 'frame', 'Неон', $(1), { fx: true }),
   item('frame_fire', 'frame', 'Пламя', $(1.5), { fx: true }), item('frame_crown', 'frame', 'Корона', null, { ach: 'wins100', fx: true }), item('frame_rainbow', 'frame', 'Радуга', null, { drop: true, fx: true }),
+  // за фишки (и некоторые — за деньги)
+  item('bg_forest', 'bg', 'Лес', null, { coins: 500 }), item('bg_desert', 'bg', 'Пустыня', null, { coins: 600 }), item('bg_sakura', 'bg', 'Сакура', $(0.5), { coins: 1200 }),
+  item('bg_neon', 'bg', 'Неоновый город', $(0.8), { fx: true }), item('bg_lux', 'bg', 'Люкс', null, { vip: 4, fx: true }),
+  item('felt_black', 'felt', 'Чёрное сукно', null, { coins: 400 }), item('felt_teal', 'felt', 'Бирюза', null, { coins: 400 }), item('felt_leather', 'felt', 'Кожа', $(0.6), { coins: 1500 }),
+  item('felt_galaxy', 'felt', 'Галактика', $(1.2), { fx: true }), item('felt_vip', 'felt', 'Бархат VIP', null, { vip: 3 }),
+  item('back_purple', 'back', 'Фиолетовый ромб', null, { coins: 300 }), item('back_royal', 'back', 'Королевская', $(0.6), { coins: 1500 }), item('back_cyber', 'back', 'Кибер', null, { coins: 1200 }),
+  item('back_neon', 'back', 'Неон', $(0.8), { fx: true }), item('back_vip', 'back', 'VIP-золото', null, { vip: 2 }),
+  item('face_retro', 'face', 'Ретро', null, { coins: 800 }), item('face_neon', 'face', 'Неоновые', $(0.6)),
+  item('frame_bronze', 'frame', 'Бронза', null, { coins: 300 }), item('frame_emerald', 'frame', 'Изумруд', null, { coins: 1500 }), item('frame_ice', 'frame', 'Лёд', $(0.8), { fx: true }),
+  item('frame_vip', 'frame', 'VIP', null, { vip: 1, fx: true }), item('frame_diamond', 'frame', 'Бриллиант', null, { vip: 5, fx: true }),
 ];
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
 
@@ -73,6 +91,24 @@ export const ACHIEVEMENTS = [
   ach('boosts10', 'Тактик', 'Купить 10 бустов', '🧠', 'boosts', 10),
 ];
 export const ACH = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
+
+// Фишки: внутренняя валюта, только на косметику, не выводится и не покупается за деньги.
+export const COINS = {
+  game: 3, paidGame: 5, win: 5, dayCap: 150, // за партии (с суточным пределом — от фарма друг об друга)
+  daily: [20, 30, 40, 50, 60, 80, 100], // ежедневный бонус по дням серии, дальше — последнее значение
+  ach: 50, // за каждое достижение
+};
+
+// Статусы по обороту ставок за 30 дней. Привилегии — косметика и фишки, денег не стоят; rakeback по умолчанию 0 и включается в админке.
+export const STATUSES = [
+  { id: 0, title: 'Новичок', from: 0, coinsX: 1 },
+  { id: 1, title: 'Бронза', from: 5 * MICRO, coinsX: 1.25 },
+  { id: 2, title: 'Серебро', from: 50 * MICRO, coinsX: 1.5 },
+  { id: 3, title: 'Золото', from: 250 * MICRO, coinsX: 2 },
+  { id: 4, title: 'Платина', from: 1000 * MICRO, coinsX: 2.5 },
+  { id: 5, title: 'Бриллиант', from: 5000 * MICRO, coinsX: 3 },
+];
+export const statusOf = (turnover30) => [...STATUSES].reverse().find((s) => turnover30 >= s.from) || STATUSES[0];
 
 // Шанс выпадения редкой эмоции за победу.
 export const DROP_CHANCE = { free: 0.02, paid: 0.05 };

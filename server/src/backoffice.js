@@ -45,7 +45,7 @@ export const BO_COLUMNS = [
   ['deposits', 'paid_amount INTEGER NOT NULL DEFAULT -1'],
 ];
 
-export const ROLES = ['money', 'withdrawals', 'players', 'tables', 'support', 'settings'];
+export const ROLES = ['money', 'withdrawals', 'players', 'tables', 'support', 'settings', 'moderation'];
 const RULE_NAMES = {
   ip_many: 'Много IP за час', ip_shared: 'Несколько аккаунтов с одного IP', withdraw_day: 'Крупные выводы за сутки', quick_out: 'Пополнил и сразу выводит',
   win_streak: 'Серия побед подряд', big_win_new: 'Новый аккаунт выиграл крупный банк', linked_match: 'Связанные аккаунты за одним столом', manual: 'Отмечен вручную',
@@ -53,12 +53,13 @@ const RULE_NAMES = {
 
 // Какие роли нужны для операций админки (владелец может всё).
 export const OP_ROLE = {
-  'a.summary': null, 'a.badges': null, 'a.users': 'players', 'a.user': 'players', 'a.withdrawals': 'withdrawals', 'a.withdrawal': 'withdrawals', 'a.settings': 'settings', 'a.ban': 'players',
+  'a.summary': null, 'a.badges': null, 'a.users': ['players', 'moderation', 'support'], 'a.user': ['players', 'moderation', 'support'], 'a.withdrawals': 'withdrawals', 'a.withdrawal': 'withdrawals', 'a.settings': 'settings', 'a.ban': 'players',
   'a.probe': 'money', 'a.plog': 'money', 'a.credit': 'money', 'a.adjust': 'money', 'a.topup': 'money', 'a.topups': 'money', 'a.topupCheck': 'money',
   'a.broadcast': 'settings', 'a.broadcastStatus': 'settings', 'a.broadcastCancel': 'settings',
-  'a.audit': 'settings', 'a.alerts': 'players', 'a.alertResolve': 'players', 'a.userEdit': 'players', 'a.sanction': 'players', 'a.flag': 'players',
-  'a.complaints': 'support', 'a.complaintResolve': 'support', 'a.tickets': 'support', 'a.ticket': 'support', 'a.ticketReply': 'support', 'a.ticketClose': 'support',
-  'a.promos': 'money', 'a.promoCreate': 'money', 'a.promoToggle': 'money', 'a.pnl': 'money', 'a.dash': null, 'a.boostEcon': 'money', 'a.games': 'tables', 'a.rng': 'tables',
+  'a.audit': 'settings', 'a.alerts': 'players', 'a.alertResolve': 'players', 'a.userEdit': 'players', 'a.sanction': ['players', 'moderation'], 'a.flag': 'players',
+  'a.complaints': ['support', 'moderation'], 'a.complaintResolve': ['support', 'moderation'], 'a.ticketAssign': 'support',
+  'a.chart': null, 'a.cups': 'tables', 'a.cupCreate': 'tables', 'a.cupCancel': 'tables', 'a.cup': 'tables', 'a.replay': ['tables', 'moderation'], 'a.refs': 'money', 'a.tickets': 'support', 'a.ticket': 'support', 'a.ticketReply': 'support', 'a.ticketClose': 'support',
+  'a.promos': 'money', 'a.promoCreate': 'money', 'a.promoToggle': 'money', 'a.pnl': 'money', 'a.dash': null, 'a.boostEcon': 'money', 'a.games': ['tables', 'moderation'], 'a.rng': 'tables',
   'a.recon': 'money', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
 };
 
@@ -129,7 +130,7 @@ export const backoffice = {
     if (!ip) return;
     const known = this.one('SELECT 1 AS x FROM ips WHERE user = ? AND ip = ?', user.id, ip);
     this.run('INSERT INTO ips (user, ip, first, last) VALUES (?, ?, ?, ?) ON CONFLICT(user, ip) DO UPDATE SET last = excluded.last, hits = hits + 1', user.id, ip, now, now);
-    if (known) return;
+    if (known || this.isStaff(user.id)) return;
     const f = this.cfg().fraud;
     const hour = this.one('SELECT COUNT(*) AS c FROM ips WHERE user = ? AND last > ?', user.id, now - HOUR).c;
     if (hour > f.ipPerHour) this.flag(user.id, 'ip_many', `${hour} разных IP за час`);
@@ -146,6 +147,7 @@ export const backoffice = {
     if (u.ban_until > Date.now()) return `Аккаунт заблокирован до ${new Date(u.ban_until).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} (МСК)`;
     if (u.frozen && what !== 'chat') return 'Аккаунт заморожен до проверки. Напишите в поддержку (боту)';
     if (what === 'boost' && u.no_boosts) return 'Бусты для вашего аккаунта отключены';
+    if (what === 'chat' && u.mute_until > Date.now()) return `Вам запрещено писать в чат до ${new Date(u.mute_until).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })} (МСК)`;
     return '';
   },
 
@@ -164,7 +166,7 @@ export const backoffice = {
   alertList({ status = 'open' }) {
     const rows = this.all(`SELECT a.*, u.name, u.frozen, u.watch FROM alerts a LEFT JOIN users u ON u.id = a.user ${status === 'all' ? '' : 'WHERE a.status = ?'} ORDER BY a.id DESC LIMIT 200`, ...(status === 'all' ? [] : [status]));
     const top = this.all(`SELECT g.user, u.name, COUNT(*) AS games, SUM(CASE WHEN g.place = 0 THEN 1 ELSE 0 END) AS wins, SUM(g.prize - g.stake) AS net
-      FROM game_players g LEFT JOIN users u ON u.id = g.user WHERE g.stake > 0 GROUP BY g.user HAVING games >= 20 AND wins * 100 >= games * 75 ORDER BY wins * 1.0 / games DESC LIMIT 20`);
+      FROM game_players g LEFT JOIN users u ON u.id = g.user WHERE g.stake > 0 AND COALESCE(u.staff, 0) = 0 GROUP BY g.user HAVING games >= 20 AND wins * 100 >= games * 75 ORDER BY wins * 1.0 / games DESC LIMIT 20`);
     const sharedIps = this.all(`SELECT ip, COUNT(DISTINCT user) AS users, GROUP_CONCAT(user) AS ids FROM ips WHERE last > ? GROUP BY ip HAVING users >= 2 ORDER BY users DESC LIMIT 30`, Date.now() - 30 * DAY);
     return { items: rows.map((r) => ({ ...r, ruleName: RULE_NAMES[r.rule] || r.rule })), winners: top, sharedIps };
   },
@@ -208,7 +210,7 @@ export const backoffice = {
     const now = Date.now();
     const n = order.length;
     order.forEach((id, i) => this.run('INSERT OR IGNORE INTO game_players (ref, user, place, n, stake, prize, ts) VALUES (?, ?, ?, ?, ?, ?, ?)', ref, id, draw ? -1 : i, n, held[id] ?? 0, prize[id] ?? 0, now));
-    if (!(pot > 0)) return;
+    if (!(pot > 0) || order.some((id) => this.isStaff(id))) return; // игры администрации антифрод не проверяет
     const f = this.cfg().fraud;
     const winner = draw ? null : order[0];
     if (winner != null) {
@@ -248,7 +250,13 @@ export const backoffice = {
   async sanction({ id, kind, value = 0, note = '', actor }) {
     const u = this.one('SELECT * FROM users WHERE id = ?', id);
     if (!u) fail('Игрок не найден');
-    const before = { warns: u.warns, max_stake: u.max_stake, no_boosts: u.no_boosts, ban_until: u.ban_until, banned: u.banned };
+    const before = { warns: u.warns, max_stake: u.max_stake, no_boosts: u.no_boosts, ban_until: u.ban_until, banned: u.banned, mute_until: u.mute_until };
+    const roles = actor?.roles;
+    if (Array.isArray(roles) && !roles.includes('owner') && !roles.includes('players')) { // модератор: только мягкие меры
+      if (!['warn', 'mute', 'unmute', 'tempban'].includes(kind)) fail('Модератору доступны предупреждение, запрет чата и бан до 72 часов');
+      if (kind === 'tempban' && Number(value) > 72) fail('Модератор может забанить не больше чем на 72 часа');
+    }
+    if (this.isStaff(id) && !roles?.includes('owner')) fail('Санкции к администрации — только у владельца');
     let msg = '';
     if (kind === 'warn') {
       this.run('UPDATE users SET warns = warns + 1 WHERE id = ?', id);
@@ -269,12 +277,20 @@ export const backoffice = {
     } else if (kind === 'ban') {
       this.run('UPDATE users SET banned = 1 WHERE id = ?', id);
       msg = `⛔ Аккаунт заблокирован${note ? `: ${note}` : ''}.`;
+    } else if (kind === 'mute') {
+      const hours = Number(value);
+      if (!(hours > 0)) fail('Укажите срок в часах');
+      this.run('UPDATE users SET mute_until = ? WHERE id = ?', Date.now() + hours * HOUR, id);
+      msg = `🔇 Вам запрещено писать в чаты на ${hours} ч${note ? `: ${note}` : ''}.`;
+    } else if (kind === 'unmute') {
+      this.run('UPDATE users SET mute_until = 0 WHERE id = ?', id);
+      msg = 'Запрет на чат снят.';
     } else if (kind === 'clear') {
-      this.run('UPDATE users SET max_stake = 0, no_boosts = 0, ban_until = 0, banned = 0 WHERE id = ?', id);
+      this.run('UPDATE users SET max_stake = 0, no_boosts = 0, ban_until = 0, banned = 0, mute_until = 0 WHERE id = ?', id);
       msg = 'Ограничения с вашего аккаунта сняты.';
     } else fail('Неизвестная санкция');
     this.run('INSERT INTO sanctions (ts, user, kind, value, note, actor) VALUES (?, ?, ?, ?, ?, ?)', Date.now(), id, kind, Number(value) || 0, clip(note, 300), Number(actor?.id || 0));
-    const a = this.one('SELECT warns, max_stake, no_boosts, ban_until, banned FROM users WHERE id = ?', id);
+    const a = this.one('SELECT warns, max_stake, no_boosts, ban_until, banned, mute_until FROM users WHERE id = ?', id);
     this.audit(actor, `sanction.${kind}`, id, before, a, note);
     if (msg) await sendMessage(this.env, id, msg);
     return { ok: true };
@@ -321,9 +337,15 @@ export const backoffice = {
     return { ok: true, ticket: t.id, isNew };
   },
 
-  ticketList({ status = 'open' }) {
+  ticketList({ status = 'open', category = '', mine = false, actor }) {
+    const where = [];
+    const args = [];
+    if (status !== 'all') { where.push('t.status = ?'); args.push(status); }
+    if (category) { where.push('t.category = ?'); args.push(String(category)); }
+    if (mine) { where.push('t.assignee = ?'); args.push(Number(actor?.id || 0)); }
     return {
-      items: this.all(`SELECT t.*, u.name FROM tickets t LEFT JOIN users u ON u.id = t.user ${status === 'all' ? '' : 'WHERE t.status = ?'} ORDER BY t.updated DESC LIMIT 200`, ...(status === 'all' ? [] : [status])),
+      items: this.all(`SELECT t.*, u.name FROM tickets t LEFT JOIN users u ON u.id = t.user ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY t.updated DESC LIMIT 200`, ...args),
+      counts: Object.fromEntries(this.all("SELECT category, COUNT(*) AS c FROM tickets WHERE status = 'open' GROUP BY category").map((r) => [r.category, r.c])),
       replies: this.cfg().replies,
     };
   },
@@ -339,8 +361,10 @@ export const backoffice = {
     if (!t) fail('Обращение не найдено');
     const msg = String(text || '').trim();
     if (!msg) fail('Напишите ответ');
-    const r = await sendMessage(this.env, t.user, `💬 Поддержка Durak Master:\n${msg}`);
-    if (!r.ok) fail(`Telegram не доставил ответ: ${r.description || 'ошибка'}`);
+    const r = await sendMessage(this.env, t.user, `💬 Поддержка Durak Master${t.src === 'app' ? ` (обращение №${t.id})` : ''}:\n${msg}`);
+    if (!r.ok && t.src !== 'app') fail(`Telegram не доставил ответ: ${r.description || 'ошибка'}`); // из приложения ответ увидят и там
+    this.run('UPDATE tickets SET unread = unread + 1 WHERE id = ?', id);
+    if (!t.assignee) this.run('UPDATE tickets SET assignee = ?, assignee_name = ? WHERE id = ?', Number(actor?.id || 0), clip(actor?.name, 40), id);
     this.run('INSERT INTO ticket_msgs (ticket, ts, admin, text) VALUES (?, ?, 1, ?)', id, Date.now(), clip(msg, 2000));
     this.run('UPDATE tickets SET status = ?, updated = ? WHERE id = ?', close ? 'closed' : 'answered', Date.now(), id);
     this.audit(actor, 'ticket.reply', t.user, null, { ticket: id }, clip(msg, 200));
@@ -438,13 +462,14 @@ export const backoffice = {
     const rev = (since) => this.one('SELECT COALESCE(SUM(amount), 0) AS s FROM revenue WHERE ts > ?', since).s;
     const cost = (since) => Object.values(this.providerCostByDay(since)).reduce((a, b) => a + b, 0);
     const money = Object.fromEntries([['day', DAY], ['week', 7 * DAY], ['month', 30 * DAY]].map(([k, ms]) => [k, { revenue: rev(now - ms), net: rev(now - ms) - cost(now - ms) }]));
-    const dau = this.one('SELECT COUNT(*) AS c FROM activity WHERE day = ?', today).c;
-    const wau = this.one('SELECT COUNT(DISTINCT user) AS c FROM activity WHERE day >= ?', daysAgo(6)).c;
-    const mau = this.one('SELECT COUNT(DISTINCT user) AS c FROM activity WHERE day >= ?', daysAgo(29)).c;
-    const dauSeries = this.all('SELECT day, COUNT(*) AS v FROM activity WHERE day >= ? GROUP BY day ORDER BY day', daysAgo(13));
+    const NS = 'user NOT IN (SELECT id FROM users WHERE staff = 1)'; // администрация в статистике не учитывается
+    const dau = this.one(`SELECT COUNT(*) AS c FROM activity WHERE day = ? AND ${NS}`, today).c;
+    const wau = this.one(`SELECT COUNT(DISTINCT user) AS c FROM activity WHERE day >= ? AND ${NS}`, daysAgo(6)).c;
+    const mau = this.one(`SELECT COUNT(DISTINCT user) AS c FROM activity WHERE day >= ? AND ${NS}`, daysAgo(29)).c;
+    const dauSeries = this.all(`SELECT day, COUNT(*) AS v FROM activity WHERE day >= ? AND ${NS} GROUP BY day ORDER BY day`, daysAgo(13));
     const g24 = this.one("SELECT COUNT(*) AS games, COALESCE(AVG(n), 0) AS players, COALESCE(AVG(CASE WHEN stake > 0 THEN stake END), 0) AS stake, COALESCE(SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END), 0) AS cancelled FROM games WHERE ts > ?", now - DAY);
     // удержание: доля зарегистрировавшихся в день D, кто заходил в день D+k
-    const users = this.all('SELECT id, created FROM users WHERE created > ?', now - 60 * DAY);
+    const users = this.all('SELECT id, created FROM users WHERE created > ? AND staff = 0', now - 60 * DAY);
     const seen = new Set(this.all('SELECT day, user FROM activity WHERE day >= ?', daysAgo(61)).map((r) => `${r.user}:${r.day}`));
     const retention = {};
     for (const k of [1, 7, 30]) {
@@ -454,11 +479,11 @@ export const backoffice = {
     }
     // отток после победы или поражения: у ушедших (неделю нет визитов) — чем кончилась последняя партия
     const churn = this.one(`SELECT SUM(CASE WHEN g.place = 0 THEN 1 ELSE 0 END) AS afterWin, SUM(CASE WHEN g.place = g.n - 1 THEN 1 ELSE 0 END) AS afterLoss, COUNT(*) AS total
-      FROM game_players g JOIN (SELECT user, MAX(ts) AS ts FROM game_players GROUP BY user) l ON l.user = g.user AND l.ts = g.ts JOIN users u ON u.id = g.user WHERE u.last_seen < ?`, now - 7 * DAY);
-    const totalUsers = this.one('SELECT COUNT(*) AS c FROM users').c;
-    const payers = this.one("SELECT COUNT(DISTINCT user) AS c, COALESCE(AVG(amount), 0) AS avg FROM deposits WHERE status = 'paid'");
-    const payersPlayed = this.one("SELECT COUNT(DISTINCT d.user) AS c FROM deposits d JOIN game_players g ON g.user = d.user AND g.stake > 0 WHERE d.status = 'paid'").c;
-    const dau7 = this.one('SELECT COUNT(*) * 1.0 / 7 AS v FROM activity WHERE day >= ?', daysAgo(6)).v || 0;
+      FROM game_players g JOIN (SELECT user, MAX(ts) AS ts FROM game_players GROUP BY user) l ON l.user = g.user AND l.ts = g.ts JOIN users u ON u.id = g.user WHERE u.last_seen < ? AND u.staff = 0`, now - 7 * DAY);
+    const totalUsers = this.one('SELECT COUNT(*) AS c FROM users WHERE staff = 0').c;
+    const payers = this.one(`SELECT COUNT(DISTINCT user) AS c, COALESCE(AVG(amount), 0) AS avg FROM deposits WHERE status = 'paid' AND ${NS}`);
+    const payersPlayed = this.one(`SELECT COUNT(DISTINCT d.user) AS c FROM deposits d JOIN game_players g ON g.user = d.user AND g.stake > 0 WHERE d.status = 'paid' AND d.${NS}`).c;
+    const dau7 = this.one(`SELECT COUNT(*) * 1.0 / 7 AS v FROM activity WHERE day >= ? AND ${NS}`, daysAgo(6)).v || 0;
     const revTotal = this.one('SELECT COALESCE(SUM(amount), 0) AS s FROM revenue').s;
     return {
       money, dau, wau, mau, dauSeries,
@@ -474,7 +499,7 @@ export const backoffice = {
   cohorts() {
     const now = Date.now();
     const WEEK = 7 * DAY;
-    const users = this.all('SELECT id, created FROM users WHERE created > ?', now - 8 * WEEK);
+    const users = this.all('SELECT id, created FROM users WHERE created > ? AND staff = 0', now - 8 * WEEK);
     const act = this.all('SELECT day, user FROM activity WHERE day >= ?', dayOf(now - 9 * WEEK));
     const byUser = new Map();
     for (const a of act) (byUser.get(a.user) || byUser.set(a.user, []).get(a.user)).push(Date.parse(`${a.day}T00:00:00Z`) - MSK);
@@ -616,6 +641,8 @@ export const backoffice = {
       topups: c("SELECT COUNT(*) AS c FROM topups WHERE status != 'pending'"), activity: c('SELECT COUNT(*) AS c FROM activity') + c('SELECT COUNT(*) AS c FROM ips'),
       promos: c('SELECT COUNT(*) AS c FROM promos WHERE active = 0 OR (expires > 0 AND expires < strftime(\'%s\',\'now\') * 1000) OR uses >= max_uses'),
       broadcast: this.job() ? 1 : 0, sanctions: c('SELECT COUNT(*) AS c FROM sanctions'),
+      replays: c('SELECT COUNT(*) AS c FROM replays'), cups: c("SELECT COUNT(*) AS c FROM cups WHERE status IN ('done', 'cancelled')"), reflog: c('SELECT COUNT(*) AS c FROM referral_log'),
+      ratings: c('SELECT COUNT(*) AS c FROM ratings'), chartsOnly: 0,
     };
   },
 
@@ -714,7 +741,11 @@ const WIPE = {
   tickets: ["DELETE FROM ticket_msgs WHERE ticket IN (SELECT id FROM tickets WHERE status = 'closed')", "DELETE FROM tickets WHERE status = 'closed'"],
   complaints: ["DELETE FROM complaints WHERE status = 'closed'"],
   games: ['DELETE FROM games', 'DELETE FROM game_players', 'DELETE FROM quotes WHERE ref NOT IN (SELECT DISTINCT ref FROM holds)',
-    'UPDATE users SET games = 0, wins = 0, losses = 0, draws = 0, turnover = 0, won = 0, best = 0'],
+    'UPDATE users SET games = 0, wins = 0, losses = 0, draws = 0, turnover = 0, won = 0, best = 0, streak = 0, best_streak = 0, paid_wins = 0, transfer_wins = 0, four_wins = 0, deck52_wins = 0'],
+  replays: ['DELETE FROM replays'],
+  cups: ["DELETE FROM cup_players WHERE cup IN (SELECT id FROM cups WHERE status IN ('done', 'cancelled'))", "DELETE FROM cup_matches WHERE cup IN (SELECT id FROM cups WHERE status IN ('done', 'cancelled'))", "DELETE FROM cups WHERE status IN ('done', 'cancelled')"],
+  reflog: ['DELETE FROM referral_log'],
+  ratings: ['DELETE FROM ratings'],
   revenue: ['DELETE FROM revenue', 'DELETE FROM boosts'],
   tx: ['DELETE FROM tx'],
   deposits: ["DELETE FROM deposits WHERE status != 'pending'"],

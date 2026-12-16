@@ -19,7 +19,10 @@ export async function verifyInitData(initData, botToken, maxAgeSec = 86400, now 
   if (now / 1000 - Number(params.get('auth_date')) > maxAgeSec) return null;
   try {
     const user = JSON.parse(params.get('user'));
-    return user?.id ? { id: user.id, name: user.first_name || 'Игрок', photo: /^https:\/\//.test(user.photo_url || '') ? user.photo_url : '' } : null;
+    return user?.id ? {
+      id: user.id, name: user.first_name || 'Игрок', photo: /^https:\/\//.test(user.photo_url || '') ? user.photo_url : '',
+      lang: !user.language_code || ['ru', 'uk', 'be', 'kk', 'uz', 'ky', 'tg', 'hy', 'az'].includes(String(user.language_code).slice(0, 2)) ? 'ru' : 'en', start: String(params.get('start_param') || '').slice(0, 64),
+    } : null;
   } catch {
     return null;
   }

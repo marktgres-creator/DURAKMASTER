@@ -51,7 +51,8 @@ async function staffOf(env, user) {
   roleCache.set(user.id, { at: Date.now(), v });
   return v;
 }
-const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === null ? staff.roles.length > 0 : staff.roles.includes(need)));
+// need: null — любой сотрудник, 'owner' — только владелец, строка или список ролей — хотя бы одна из них.
+const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === null ? staff.roles.length > 0 : [].concat(need).some((r) => staff.roles.includes(r))));
 
 // Админские пути → операции банка (+ перевод сумм из долларов в микродоллары).
 const ADMIN = {
@@ -65,11 +66,16 @@ const ADMIN = {
   flag: ['a.flag', (b) => ({ id: Number(b.id), note: String(b.note || '') })],
   'user/edit': ['a.userEdit', (b) => ({ id: Number(b.id), patch: b.patch || {} })], sanction: ['a.sanction', (b) => ({ id: Number(b.id), kind: String(b.kind), value: b.kind === 'limit' ? money(b.value) : Number(b.value) || 0, note: String(b.note || '') })],
   complaints: ['a.complaints'], 'complaint/resolve': ['a.complaintResolve', (b) => ({ id: Number(b.id), resolution: String(b.resolution || '') })],
-  tickets: ['a.tickets'], ticket: ['a.ticket', (b) => ({ id: Number(b.id) })], 'ticket/reply': ['a.ticketReply', (b) => ({ id: Number(b.id), text: String(b.text || ''), close: b.close === true })],
+  tickets: ['a.tickets', (b) => ({ status: String(b.status || 'open'), category: String(b.category || ''), mine: b.mine === true })], 'ticket/assign': ['a.ticketAssign', (b) => ({ id: Number(b.id), unassign: b.unassign === true })], ticket: ['a.ticket', (b) => ({ id: Number(b.id) })], 'ticket/reply': ['a.ticketReply', (b) => ({ id: Number(b.id), text: String(b.text || ''), close: b.close === true })],
   'ticket/close': ['a.ticketClose', (b) => ({ id: Number(b.id) })],
   promos: ['a.promos'], 'promo/create': ['a.promoCreate', (b) => ({ code: String(b.code || ''), amount: money(b.amount), maxUses: Number(b.maxUses) || 1, days: Number(b.days) || 0, note: String(b.note || '') })],
   'promo/toggle': ['a.promoToggle', (b) => ({ code: String(b.code), active: !!b.active })],
   pnl: ['a.pnl'], dash: ['a.dash'], boosts: ['a.boostEcon'], games: ['a.games', (b) => ({ user: Number(b.user) || 0, ref: String(b.ref || ''), limit: b.limit })], rng: ['a.rng'], recon: ['a.recon'],
+  chart: ['a.chart', (b) => ({ metric: String(b.metric || 'revenue'), range: String(b.range || 'month') })], refs: ['a.refs'],
+  cups: ['a.cups'], cup: ['a.cup', (b) => ({ id: Number(b.id) })], 'cup/cancel': ['a.cupCancel', (b) => ({ id: Number(b.id), reason: String(b.reason || '') })],
+  'cup/create': ['a.cupCreate', (b) => ({ title: String(b.title || ''), buyin: b.buyin === 0 || b.buyin === '0' ? 0 : money(b.buyin), feePct: Number(b.feePct), maxPlayers: Number(b.maxPlayers), minPlayers: Number(b.minPlayers),
+    startAt: Number(b.startAt), deckSize: Number(b.deckSize), transfer: b.transfer === true, cheat: b.cheat === true, payouts: Array.isArray(b.payouts) ? b.payouts.slice(0, 4) : undefined })],
+  replay: ['a.replay', (b) => ({ ref: String(b.ref || '') })],
   kill: ['a.kill', (b) => ({ on: !!b.on, reason: String(b.reason || '') })], counts: ['a.counts'],
   wipe: ['a.wipe', (b) => ({ what: Array.isArray(b.what) ? b.what.map(String) : [], confirm: String(b.confirm || '') })],
   'user/wipe': ['a.userWipe', (b) => ({ id: Number(b.id), what: String(b.what) })], export: ['a.export', (b) => ({ table: String(b.table || '') })],
@@ -88,7 +94,7 @@ async function api(request, env, url) {
   switch (path) {
     case 'me': {
       const ip = request.headers.get('cf-connecting-ip') || '';
-      const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: u, ip }) });
+      const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: { ...u, start: user.start }, ip }) });
       const me = await res.json();
       const missing = res.ok ? await needSub(env, user, me.cfg?.subscribe) : [];
       const staff = await staffOf(env, user);
@@ -105,20 +111,42 @@ async function api(request, env, url) {
     case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount) });
     case 'promo': return rpc(env, { op: 'promo', user: u, code: String(body.code || '') });
     case 'shop': return rpc(env, { op: 'shop', user: u });
-    case 'buy': return rpc(env, { op: 'buy', user: u, item: String(body.item || '') });
+    case 'buy': return rpc(env, { op: 'buy', user: u, item: String(body.item || ''), currency: body.currency === 'coins' ? 'coins' : 'usd' });
     case 'equip': return rpc(env, { op: 'equip', user: u, kind: String(body.kind || ''), item: String(body.item || '') });
     case 'emoset': return rpc(env, { op: 'emoset', user: u, list: Array.isArray(body.list) ? body.list.slice(0, 20).map(String) : [] });
     case 'pin': return rpc(env, { op: 'pin', user: u, id: String(body.id || '') });
     case 'tophide': return rpc(env, { op: 'topHide', user: u, hide: body.hide === true });
     case 'achievements': return rpc(env, { op: 'achievements', user: u });
     case 'top': return rpc(env, { op: 'top', kind: String(body.kind || 'won'), period: String(body.period || 'week'), viewer: user.id });
+    case 'ref': return rpc(env, { op: 'refInfo', user: u });
+    case 'ref/claim': return rpc(env, { op: 'refClaim', user: u });
+    case 'ref/bind': return rpc(env, { op: 'refBind', user: u, code: String(body.code || '') });
+    case 'daily': return rpc(env, { op: 'daily', user: u });
+    case 'status': return rpc(env, { op: 'status', user: u });
+    case 'lang': return rpc(env, { op: 'setLang', user: u, lang: String(body.lang || 'ru') });
+    case 'friends': return rpc(env, { op: 'friends', user: u });
+    case 'friend/add': return rpc(env, { op: 'friendAdd', user: u, code: String(body.code || '') });
+    case 'friend/accept': return rpc(env, { op: 'friendAccept', user: u, fid: String(body.fid || '') });
+    case 'friend/remove': return rpc(env, { op: 'friendRemove', user: u, fid: String(body.fid || '') });
+    case 'friend/invite': return rpc(env, { op: 'friendInvite', user: u, fid: String(body.fid || ''), room: String(body.room || '') });
+    case 'tickets': return rpc(env, { op: 'myTickets', user: u });
+    case 'ticket/open': return rpc(env, { op: 'ticketOpen', user: u, category: String(body.category || ''), subject: String(body.subject || ''), text: String(body.text || '') });
+    case 'ticket': return rpc(env, { op: 'ticketThread', user: u, id: Number(body.id) });
+    case 'ticket/send': return rpc(env, { op: 'ticketSend', user: u, id: Number(body.id), text: String(body.text || '') });
+    case 'replays': return rpc(env, { op: 'replays', user: u });
+    case 'replay': return rpc(env, { op: 'replay', user: u, ref: String(body.ref || '') });
+    case 'cups': return rpc(env, { op: 'cups', user: u });
+    case 'cup': return rpc(env, { op: 'cup', user: u, id: Number(body.id) });
+    case 'cup/join': return rpc(env, { op: 'cupJoin', user: u, id: Number(body.id) });
+    case 'cup/leave': return rpc(env, { op: 'cupLeave', user: u, id: Number(body.id) });
+    // case 'season': return rpc(env, { op: 'seasonMe', user: u }); // сезоны: включить вместе с features.seasons
     default: break;
   }
   if (!path.startsWith('admin/')) return json({ error: 'Не найдено' }, 404);
   const staff = await staffOf(env, user);
   if (!staff.owner && !staff.roles.length) return json({ error: 'Нет доступа' }, 403);
   const name = path.slice('admin/'.length);
-  const actor = { id: user.id, name: user.name };
+  const actor = { id: user.id, name: user.name, roles: staff.owner ? ['owner', ...staff.roles] : staff.roles };
   const deny = () => json({ error: 'Недостаточно прав для этого раздела' }, 403);
 
   // То, что делает сам Worker: каналы, живые столы, файлы из поддержки.
@@ -130,15 +158,16 @@ async function api(request, env, url) {
     return json({ channel: { ...ch, ...(await probeChannel(env, ch.chat)) } });
   }
   if (name === 'tables') {
-    if (!allowed(staff, 'tables')) return deny();
+    if (!allowed(staff, ['tables', 'moderation'])) return deny();
     const res = await env.MATCH.get(env.MATCH.idFromName('main')).fetch('https://match/livelist');
     return json({ items: await res.json() });
   }
   if (name === 'table') {
-    if (!allowed(staff, 'tables')) return deny();
+    const act = String(body.action);
+    if (!allowed(staff, ['kick', 'mute', 'unmute'].includes(act) ? ['tables', 'moderation'] : 'tables')) return deny();
     const id = String(body.id || '');
     if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) return json({ error: 'Неверный стол' }, 400);
-    const res = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch('https://room/__admin', { method: 'POST', body: JSON.stringify({ action: String(body.action), reason: String(body.reason || ''), actor }) });
+    const res = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch('https://room/__admin', { method: 'POST', body: JSON.stringify({ action: act, reason: String(body.reason || ''), actor, user: Number(body.user) || 0, minutes: Number(body.minutes) || 0 }) });
     const r = await res.json();
     await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'auditTable', admin: true, actor, id, action: String(body.action), reason: String(body.reason || ''), ok: res.ok }) }).catch(() => {});
     return json(r, res.status);
@@ -182,8 +211,21 @@ export default {
     }
     if (url.pathname === '/bot' && request.method === 'POST') return handleUpdate(request, env);
     if (url.pathname === '/hall') return env.HALL.get(env.HALL.idFromName('main')).fetch(request); // общий чат
+    // Наблюдение за столом из админки: initData в адресе (у WebSocket нет своих заголовков), права проверяем здесь.
+    const spec = url.pathname.match(/^\/room\/([A-Za-z0-9_-]{6,32})\/spec$/);
+    if (spec) {
+      const user = await verifyInitData(url.searchParams.get('init') || '', env.BOT_TOKEN);
+      if (!user) return new Response('forbidden', { status: 403 });
+      const staff = await staffOf(env, user);
+      if (!allowed(staff, ['tables', 'moderation'])) return new Response('forbidden', { status: 403 });
+      const headers = new Headers(request.headers);
+      headers.set('x-spec', JSON.stringify({ id: user.id, name: user.name, roles: staff.owner ? ['owner', ...staff.roles] : staff.roles }));
+      return env.ROOMS.get(env.ROOMS.idFromName(spec[1])).fetch(new Request(request, { headers }));
+    }
     const match = url.pathname.match(/^\/room\/([A-Za-z0-9_-]{6,32})$/);
     if (!match) return new Response('durak server ok');
-    return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(request);
+    const clean = new Headers(request.headers);
+    clean.delete('x-spec'); // этот заголовок ставит только сам Worker
+    return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(new Request(request, { headers: clean }));
   },
 };

@@ -30,7 +30,16 @@ export function cleanOpts(o = {}) {
     transfer: o.transfer === true,
     public: o.public === true, // открытый стол виден в «Найти игру»
     stake: validStake(o.stake) ? o.stake : 0, // ставка с каждого игрока в микро-долларах; 0 — игра без денег
+    cheat: o.cheat === true, // шулерный режим: можно ходить не по правилам, но соперники могут поймать
+    bots: [1, 2, 3].includes(o.bots) ? o.bots : 0, // тренировка с ботами: бесплатно, вне статистики
   };
+}
+
+// Стол с ботами — всегда бесплатный и закрытый, мест = боты + игрок.
+export function cleanRoomOpts(o = {}) {
+  const c = cleanOpts(o);
+  if (c.bots) Object.assign(c, { seats: c.bots + 1, stake: 0, public: false });
+  return c;
 }
 
 export function newGame(n = 2, opts = {}, deck) {
@@ -72,9 +81,9 @@ const limitOf = (g) => Math.min(6, g.hands[g.defender].length + g.table.filter((
 const tableRanks = (g) => g.table.flatMap((p) => [p.a, p.d]).filter(Boolean).map((c) => c[0]);
 const attackers = (g) => [...Array(g.n).keys()].filter((p) => p !== g.defender && alive(g, p));
 
-function endRound(g, taken) {
+function endRound(g, taken, taker = g.defender) {
   const def = g.defender;
-  if (taken) g.hands[def].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
+  if (taken) g.hands[taker].push(...g.table.flatMap((p) => (p.d ? [p.a, p.d] : [p.a])));
   else g.discarded = (g.discarded || 0) + g.table.reduce((n, p) => n + (p.d ? 2 : 1), 0);
   g.table = [];
   g.taking = false;
@@ -98,7 +107,8 @@ function endRound(g, taken) {
     g.loser = left.length ? left[0] : null;
     return;
   }
-  g.attacker = taken || !alive(g, def) ? nextActive(g, def) : def;
+  // взял защитник — ходит следующий за ним; отбился (или карты забрал пойманный шулер) — ходит сам защитник
+  g.attacker = (taken && taker === def) || !alive(g, def) ? nextActive(g, def) : def;
   g.defender = nextActive(g, g.attacker);
 }
 
@@ -114,10 +124,12 @@ function settle(g) {
 }
 
 // Возвращает новое состояние; при недопустимом ходе бросает ошибку.
-export function apply(state, player, action) {
+// strict — проверять как в обычной игре даже в шулерном режиме (для подсветки ходов и ботов).
+export function apply(state, player, action, strict = false) {
   const g = structuredClone(state);
   if (g.over) throw new Error('Игра окончена');
   const open = g.table.filter((p) => !p.d);
+  const cheat = !!g.opts.cheat && !strict;
 
   switch (action.type) {
     case 'attack': {
@@ -126,9 +138,10 @@ export function apply(state, player, action) {
       if (!g.table.length && player !== g.attacker) throw new Error('Первым ходит атакующий');
       if (g.table.length >= limitOf(g)) throw new Error('Больше подкидывать нельзя');
       if (!g.hands[player].includes(action.card)) throw new Error('Нет такой карты');
-      if (g.table.length && !tableRanks(g).includes(action.card[0])) throw new Error('Такого достоинства нет на столе');
+      const wrong = g.table.length && !tableRanks(g).includes(action.card[0]);
+      if (wrong && !cheat) throw new Error('Такого достоинства нет на столе');
       remove(g.hands[player], action.card);
-      g.table.push({ a: action.card, d: null, by: player });
+      g.table.push({ a: action.card, d: null, by: player, ...(wrong ? { x: 1 } : {}) }); // x — подкинул не по правилам (видно только серверу)
       g.passed = [];
       break;
     }
@@ -137,9 +150,11 @@ export function apply(state, player, action) {
       const pair = g.table.find((p) => p.a === action.target && !p.d);
       if (!pair) throw new Error('Нечего бить');
       if (!g.hands[player].includes(action.card)) throw new Error('Нет такой карты');
-      if (!beats(action.card, pair.a, g.trump)) throw new Error('Эта карта не бьёт');
+      const wrong = !beats(action.card, pair.a, g.trump);
+      if (wrong && !cheat) throw new Error('Эта карта не бьёт');
       remove(g.hands[player], action.card);
       pair.d = action.card;
+      if (wrong) pair.y = 1; // отбился не по правилам
       g.passed = [];
       break;
     }
@@ -167,6 +182,32 @@ export function apply(state, player, action) {
       if (!g.taking && open.length) throw new Error('Не все карты отбиты');
       if (!g.passed.includes(player)) g.passed.push(player);
       break;
+    case 'catch': { // «Шулер!»: игрок указывает на пару на столе
+      if (!g.opts.cheat) throw new Error('Это не шулерный стол');
+      if (!alive(g, player) && !g.table.some((p) => p.by === player)) throw new Error('Вы уже вышли из игры');
+      if ((g.noCatch || {})[player] === (g.bout || 0)) throw new Error('В этой раздаче вы уже ошиблись с обвинением');
+      const pair = g.table.find((p) => p.a === action.target);
+      if (!pair) throw new Error('Такой карты на столе нет');
+      const def = g.defender;
+      const defCheat = pair.y && player !== def;
+      const atkCheat = pair.x && player !== pair.by;
+      if (defCheat) {
+        g.lastCatch = { by: player, who: def, ok: true, card: pair.d, bout: g.bout || 0 };
+        endRound(g, true); // пойманный защитник забирает всё со стола
+        return g;
+      }
+      if (atkCheat) {
+        const who = pair.by;
+        g.lastCatch = { by: player, who, ok: true, card: pair.a, bout: g.bout || 0 };
+        endRound(g, true, who); // пойманный подкидывающий забирает все карты со стола, защитник считается отбившимся
+        return g;
+      }
+      // ложное обвинение: обвинитель тянет карту из колоды и до конца раздачи больше не ловит
+      g.noCatch = { ...(g.noCatch || {}), [player]: g.bout || 0 };
+      if (g.deck.length) g.hands[player].push(g.deck.shift());
+      g.lastCatch = { by: player, who: null, ok: false, card: action.target, bout: g.bout || 0 };
+      return g;
+    }
     default:
       throw new Error('Неизвестное действие');
   }
@@ -209,7 +250,7 @@ export function forfeit(state, player) {
 // То, что видит конкретный игрок: чужие карты и колода не отдаются.
 function accepts(g, player, action) {
   try {
-    apply(g, player, action);
+    apply(g, player, action, true);
     return true;
   } catch {
     return false;
@@ -244,7 +285,7 @@ export function viewFor(g, player) {
     discarded: g.discarded || 0,
     trump: g.trump,
     trumpCard: g.deck.includes(g.trumpCard) ? g.trumpCard : null,
-    table: g.table,
+    table: g.table.map(({ a, d, by }) => ({ a, d, by })), // отметки нечестных ходов игрокам не показываем
     attacker: g.attacker,
     defender: g.defender,
     taking: g.taking,
@@ -256,7 +297,54 @@ export function viewFor(g, player) {
     left: !!g.left,
     actor: actor(g),
     transfer: transferCards(g, player),
+    ...(g.lastCatch ? { lastCatch: g.lastCatch } : {}),
   };
+}
+
+// Полный вид для наблюдения из админки и для повтора партии: все руки, колода, отметки шулерских ходов.
+export function godView(g) {
+  return {
+    n: g.n, opts: g.opts, hands: g.hands, deck: g.deck, trump: g.trump, trumpCard: g.trumpCard, table: g.table, attacker: g.attacker, defender: g.defender,
+    taking: g.taking, passed: g.passed, over: g.over, loser: g.loser, out: g.out, discarded: g.discarded || 0, actor: actor(g), timedOut: !!g.timedOut, left: !!g.left, lastCatch: g.lastCatch || null,
+  };
+}
+
+// ---- бот для тренировки: простая, но не глупая стратегия ----
+const value = (g, c) => RANKS.indexOf(c[0]) + (c[1] === g.trump ? 20 : 0); // козыри дороже
+const cheapest = (g, cards) => [...cards].sort((x, y) => value(g, x) - value(g, y))[0];
+
+export function botMove(g, seat) {
+  if (g.over || actor(g) !== seat) return null;
+  const hand = g.hands[seat];
+  const ok = (a) => accepts(g, seat, a);
+  if (seat === g.defender) {
+    const open = g.table.filter((p) => !p.d);
+    if (g.opts.transfer && !g.table.some((p) => p.d)) {
+      const t = hand.filter((c) => c[1] !== g.trump && ok({ type: 'transfer', card: c }));
+      if (t.length) return { type: 'transfer', card: cheapest(g, t) };
+    }
+    for (const p of open) {
+      const can = hand.filter((c) => ok({ type: 'defend', card: c, target: p.a }));
+      if (!can.length) return { type: 'take' };
+      const c = cheapest(g, can);
+      // старший козырь в начале партии жалко: лучше взять мелочь
+      if (c[1] === g.trump && RANKS.indexOf(c[0]) >= RANKS.indexOf('Q') && g.deck.length >= 10 && g.table.length <= 2) return { type: 'take' };
+      return { type: 'defend', card: c, target: p.a };
+    }
+    return { type: 'take' };
+  }
+  if (!g.table.length) {
+    const plain = hand.filter((c) => c[1] !== g.trump);
+    const pool = plain.length ? plain : hand;
+    // ходим самой мелкой, предпочитая масть, где есть пара
+    const pair = pool.filter((c) => pool.some((d) => d !== c && d[0] === c[0]));
+    return { type: 'attack', card: cheapest(g, pair.length && value(g, cheapest(g, pair)) <= value(g, cheapest(g, pool)) + 2 ? pair : pool) };
+  }
+  const extra = hand.filter((c) => ok({ type: 'attack', card: c }));
+  const late = !g.deck.length;
+  const good = extra.filter((c) => (g.taking || late ? c[1] !== g.trump || late : c[1] !== g.trump && RANKS.indexOf(c[0]) < RANKS.indexOf('J')));
+  if (good.length) return { type: 'attack', card: cheapest(g, good) };
+  return { type: 'done' };
 }
 
 // Места по итогам партии, от победителя к проигравшему: сначала вышедшие из игры по порядку,
