@@ -11,7 +11,7 @@ const stopTimers = () => { clearInterval(bcTimer); clearInterval(aTimer); };
 const SECTIONS = [
   ['Деньги', [['dash', 'Дашборд', '📊', null], ['sum', 'Финансы', '💰', null], ['pnl', 'P&L по дням', '📈', 'money'], ['wd', 'Выводы', '💸', 'withdrawals', 'review'],
     ['cash', 'Касса', '🏦', 'money'], ['recon', 'Сверка', '🔍', 'money'], ['promo', 'Промокоды', '🎁', 'money'], ['boosts', 'Бусты', '⚡', 'money']]],
-  ['Игроки', [['users', 'Игроки', '👥', 'players'], ['kyc', 'Верификация', '🪪', 'players', 'kyc'], ['complaints', 'Жалобы', '🚩', 'support', 'complaints'], ['support', 'Поддержка', '💬', 'support', 'tickets']]],
+  ['Игроки', [ ['users', 'Игроки', '👥', 'players'], ['complaints', 'Жалобы', '🚩', 'support', 'complaints'], ['support', 'Поддержка', '💬', 'support', 'tickets']]],
   ['Игры', [['tables', 'Столы', '🃏', 'tables'], ['games', 'Партии', '📜', 'tables'], ['rng', 'Честность', '🔒', 'tables']]],
   ['Безопасность', [['fraud', 'Антифрод', '🛡️', 'players', 'alerts'], ['audit', 'Журнал', '🧾', 'settings']]],
   ['Связь', [['chan', 'Каналы', '📢', 'settings'], ['bc', 'Рассылка', '✉️', 'settings']]],
@@ -95,7 +95,7 @@ SCREENS.sum = async () => {
   body(`<div class="stats">${tile('На кошельках', `${aUsd(s.walletUsdt)} $`, 'USDT')}${tile('Должны игрокам', `${aUsd(s.liabilities.total)} $`, `в ставках ${aUsd(s.liabilities.held)}`)}
       ${tile('Покрытие', `${aUsd(s.coverage)} $`, s.coverage >= 0 ? 'кошельки покрывают долги' : 'не хватает на кошельках!', s.coverage >= 0 ? 'good' : 'bad')}${tile('Чистая прибыль', `${aUsd(s.netProfit)} $`, `расходы кошельков ~${aUsd(s.estimatedCost)}`, 'good')}</div>
     <div class="panel"><h3>Кошельки</h3>${w('cryptobot')}${w('xrocket')}</div>
-    <div class="panel"><h3>Доход владельца</h3>${rev('rake', 'Комиссия с партий')}${rev('boost', 'Продажа бустов')}${rev('deposit_fee', 'Комиссия на пополнениях')}${rev('withdraw_fee', 'Комиссия на выводах')}${rev('promo', 'Бонусы по промокодам (расход)')}<div class="li total"><div><b>Всего</b></div><em>${aUsd(s.revenueTotal)} $</em></div></div>
+    <div class="panel"><h3>Доход владельца</h3>${rev('rake', 'Комиссия с партий')}${rev('boost', 'Продажа бустов')}${rev('shop', 'Магазин косметики')}${rev('deposit_fee', 'Комиссия на пополнениях')}${rev('withdraw_fee', 'Комиссия на выводах')}${rev('promo', 'Бонусы по промокодам (расход)')}<div class="li total"><div><b>Всего</b></div><em>${aUsd(s.revenueTotal)} $</em></div></div>
     <div class="stats">${tile('Игроков', s.users.total, `сутки: ${s.users.active24h} · новых ${s.users.new24h}`)}${tile('Партий', s.games.total, `платных ${s.games.paid} · бесплатных ${s.games.free}`)}
       ${tile('Оборот ставок', `${aUsd(s.games.turnover)} $`, `средний банк ${aUsd(s.games.avgPot)}`)}${tile('Пополнено', `${aUsd(s.deposits.sum)} $`, `${s.deposits.count} шт · ждут ${s.deposits.pending}`)}
       ${tile('Выведено', `${aUsd(s.withdrawals.sum)} $`, `${s.withdrawals.count} шт`)}${tile('Ждут решения', s.withdrawals.review, `${aUsd(s.withdrawals.reviewSum)} $ · в обработке ${s.withdrawals.processing}`, s.withdrawals.review ? 'warn' : '')}</div>
@@ -115,9 +115,9 @@ SCREENS.pnl = async (days = 30) => {
   const t = r.total;
   body(`${aSeg('pnlDays', [[7, '7 дней'], [30, '30 дней'], [90, '90 дней']], days)}
     <div class="stats">${tile('Чистыми', `${aUsd(t.net)} $`, 'доход − бонусы − расходы кошельков', t.net >= 0 ? 'good' : 'bad')}${tile('Комиссия с партий', `${aUsd(t.rake)} $`)}${tile('Бусты', `${aUsd(t.boost)} $`, t.rake ? `${Math.round((t.boost / t.rake) * 100)}% от комиссии` : '')}${tile('Комиссии кошелька', `${aUsd(t.deposit_fee + t.withdraw_fee)} $`)}
-      ${tile('Бонусы', `${aUsd(t.promo)} $`, 'промокоды')}${tile('Расходы кошельков', `−${aUsd(t.cost)} $`, 'по вашим оценкам из настроек')}</div>
-    <div class="panel"><div class="tbl"><table><tr><th>День</th><th>Партии</th><th>Бусты</th><th>Комис.</th><th>Бонусы</th><th>Расход</th><th>Итог</th></tr>
-      ${r.days.map((d) => `<tr><td>${d.day.slice(5)}</td><td>${aUsd(d.rake)}</td><td>${aUsd(d.boost)}</td><td>${aUsd(d.deposit_fee + d.withdraw_fee)}</td><td>${aUsd(d.promo)}</td><td>${aUsd(d.cost)}</td><td class="${d.net >= 0 ? 'plus' : 'minus'}">${aUsd(d.net)}</td></tr>`).join('') || '<tr><td colspan="7">Пока нет данных</td></tr>'}</table></div>
+      ${tile('Магазин', `${aUsd(t.shop || 0)} $`, 'косметика')}${tile('Бонусы', `${aUsd(t.promo)} $`, 'промокоды')}${tile('Расходы кошельков', `−${aUsd(t.cost)} $`, 'по вашим оценкам из настроек')}</div>
+    <div class="panel"><div class="tbl"><table><tr><th>День</th><th>Партии</th><th>Бусты</th><th>Магаз.</th><th>Комис.</th><th>Бонусы</th><th>Расход</th><th>Итог</th></tr>
+      ${r.days.map((d) => `<tr><td>${d.day.slice(5)}</td><td>${aUsd(d.rake)}</td><td>${aUsd(d.boost)}</td><td>${aUsd(d.shop || 0)}</td><td>${aUsd(d.deposit_fee + d.withdraw_fee)}</td><td>${aUsd(d.promo)}</td><td>${aUsd(d.cost)}</td><td class="${d.net >= 0 ? 'plus' : 'minus'}">${aUsd(d.net)}</td></tr>`).join('') || '<tr><td colspan="8">Пока нет данных</td></tr>'}</table></div>
       <p class="note">Дни — по московскому времени. Пополнения игроков: ${aUsd(t.deposits)} $, выводы: ${aUsd(t.withdrawals)} $ (это движение денег игроков, не ваш доход).</p></div>
     <div class="row2"><button class="big ghost" id="csvPnl">CSV P&L в бота</button><button class="big ghost" id="csvTx">CSV операций в бота</button></div><div id="csvMsg"></div>`);
   on('#pnlDays button', (d) => SCREENS.pnl(Number(d.v)));
@@ -133,7 +133,7 @@ SCREENS.wd = async (status = 'review') => {
   body(`${aSeg('wdSeg', [['review', 'На проверке'], ['processing', 'В обработке'], ['all', 'Все']], status)}
     <div class="panel">${items.map((w) => `<div class="li col"><div><b>${userLink(w.user, w.name)} · ${aUsd(w.amount)} $</b>
       <span>${PROVIDER_NAMES[w.provider]} · комиссия ${aUsd(w.fee)} · ${when(w.ts)} (${ago(w.ts)} назад) · <i>${STATUS[w.status] || w.status}</i></span>
-      <span class="tags">${w.kyc === 'approved' ? '<i class="tag ok">KYC ✓</i>' : ''}${Date.now() - w.user_created < 2 * 86400000 ? '<i class="tag warn">новый аккаунт</i>' : ''}${w.frozen ? '<i class="tag bad">заморожен</i>' : ''}${w.watch ? '<i class="tag warn">наблюдение</i>' : ''}</span>
+      <span class="tags">${Date.now() - w.user_created < 2 * 86400000 ? '<i class="tag warn">новый аккаунт</i>' : ''}${w.frozen ? '<i class="tag bad">заморожен</i>' : ''}${w.watch ? '<i class="tag warn">наблюдение</i>' : ''}</span>
       ${w.note ? `<span class="warn">${esc(w.note)}</span>` : ''}</div>
       <div class="acts">${(WD_ACTIONS[w.status] || []).map(([a, t]) => `<button class="mini ${a === 'approve' || a === 'retry' ? 'add' : ''}" data-wd="${esc(w.id)}" data-a="${a}">${t}</button>`).join('')}</div></div>`).join('') || '<div class="muted pad">Пусто — все заявки обработаны</div>'}</div>
     <p class="note">Выплаты больше автолимита, новых аккаунтов, игроков под наблюдением и с тревогами антифрода ждут здесь. Крупные — только с кодом из бота.</p>`);
@@ -196,8 +196,8 @@ SCREENS.boosts = async () => {
 };
 
 // ---------- игроки ----------
-const USER_FILTERS = [['all', 'Все'], ['new', 'Новые'], ['balance', 'С деньгами'], ['flagged', 'Тревоги'], ['kyc', 'KYC'], ['watch', 'Наблюдение'], ['frozen', 'Заморожены'], ['banned', 'Баны']];
-const badgesOf = (u) => `${u.banned ? '<i class="tag bad">бан</i>' : ''}${u.frozen ? '<i class="tag bad">заморожен</i>' : ''}${u.flagged ? '<i class="tag warn">тревога</i>' : ''}${u.watch ? '<i class="tag warn">наблюдение</i>' : ''}${u.kyc === 'approved' ? '<i class="tag ok">KYC ✓</i>' : u.kyc === 'pending' ? '<i class="tag warn">KYC ждёт</i>' : ''}`;
+const USER_FILTERS = [['all', 'Все'], ['new', 'Новые'], ['balance', 'С деньгами'], ['flagged', 'Тревоги'], ['watch', 'Наблюдение'], ['frozen', 'Заморожены'], ['banned', 'Баны']];
+const badgesOf = (u) => `${u.banned ? '<i class="tag bad">бан</i>' : ''}${u.frozen ? '<i class="tag bad">заморожен</i>' : ''}${u.flagged ? '<i class="tag warn">тревога</i>' : ''}${u.watch ? '<i class="tag warn">наблюдение</i>' : ''}`;
 SCREENS.users = async (arg = {}) => {
   const filter = arg.filter || 'all';
   const q = arg.q || '';
@@ -208,9 +208,7 @@ SCREENS.users = async (arg = {}) => {
   on('#uf button', (d) => SCREENS.users({ filter: d.v, q: $('uq').value }));
   on('[data-user]', (d) => showAdmin('user', { id: Number(d.user), from: 'users' }));
 };
-SCREENS.kyc = () => SCREENS.users({ filter: 'kyc' });
 
-const KYC_NAME = { none: 'не проходил', pending: 'документы на проверке', approved: 'пройдена', rejected: 'отклонена', more: 'запрошены документы' };
 const SANCTION_NAME = { warn: 'Предупреждение', limit: 'Лимит ставки', noboost: 'Запрет бустов', tempban: 'Временный бан', ban: 'Бан', clear: 'Сняты ограничения' };
 const OP_NAME = { 'balance.debit': 'Списание', 'balance.credit': 'Начисление', 'user.ban': 'Бан', 'user.unban': 'Разбан', 'user.edit': 'Правка', 'user.kyc': 'KYC', settings: 'Настройки', kill: 'Пауза всего', 'data.wipe': 'Очистка данных', 'data.export': 'Резервная копия', 'data.restore': 'Откат базы', 'game.cancel': 'Отмена партии', 'deposit.manualCredit': 'Ручное зачисление' };
 const opName = (op) => OP_NAME[op] || (op.startsWith('sanction.') ? `Санкция: ${SANCTION_NAME[op.slice(9)] || op}` : op.startsWith('withdrawal.') ? `Вывод: ${op.slice(11)}` : op.startsWith('table.') ? `Стол: ${op.slice(6)}` : op);
@@ -233,11 +231,9 @@ SCREENS.user = async ({ id, tab = 'tx' } = {}) => {
   body(`<div class="panel ucard"><h3>${esc(u.name || u.id)} · ${u.id}</h3><div class="tags">${badgesOf({ ...u, banned: u.banned || u.ban_until > Date.now(), flagged: d.alerts.some((a) => a.status === 'open') })}</div>
       <div class="kv"><span>Баланс</span><b>${aUsd(u.balance)} $</b><span>В ставках</span><b>${aUsd(u.held)} $</b><span>Пополнил / вывел</span><b>${aUsd(u.deposited)} / ${aUsd(u.withdrawn)} $</b><span>Оборот / итог игр</span><b>${aUsd(u.turnover)} / ${u.net >= 0 ? '+' : '−'}${aUsd(Math.abs(u.net))} $</b>
         <span>Партий / побед</span><b>${u.games} / ${u.wins}</b><span>Бонусы получил</span><b>${aUsd(u.bonus)} $</b><span>Регистрация</span><b>${when(u.created)}</b><span>Был в игре</span><b>${ago(u.last_seen)} назад</b>
-        <span>Верификация</span><b>${KYC_NAME[u.kyc] || u.kyc}</b><span>18+</span><b>${u.adult ? 'да' : 'нет'}</b><span>Предупреждений</span><b>${u.warns}</b>${u.max_stake ? `<span>Лимит ставки</span><b>${aUsd(u.max_stake)} $</b>` : ''}${u.no_boosts ? '<span>Бусты</span><b>запрещены</b>' : ''}${u.ban_until > Date.now() ? `<span>Бан до</span><b>${when(u.ban_until)}</b>` : ''}</div>
+        <span>Принял соглашения</span><b>${u.adult ? (u.terms_at ? when(u.terms_at) : 'да') : 'нет'}</b><span>Предупреждений</span><b>${u.warns}</b>${u.max_stake ? `<span>Лимит ставки</span><b>${aUsd(u.max_stake)} $</b>` : ''}${u.no_boosts ? '<span>Бусты</span><b>запрещены</b>' : ''}${u.ban_until > Date.now() ? `<span>Бан до</span><b>${when(u.ban_until)}</b>` : ''}</div>
       <textarea class="field area small" id="uNote" maxlength="500" placeholder="Заметка об игроке (видят только админы)">${esc(u.note)}</textarea>
       <div class="acts wrap"><button class="mini" id="uNoteSave">Сохранить заметку</button><button class="mini ${u.watch ? 'add' : ''}" id="uWatch">${u.watch ? '👁 На наблюдении' : 'Наблюдать'}</button><button class="mini ${u.frozen ? 'add' : ''}" id="uFreeze">${u.frozen ? '🧊 Разморозить' : 'Заморозить'}</button><button class="mini" id="uFlag">Отметить в антифрод</button></div><div id="uMsg"></div></div>
-    <div class="panel"><h3>Верификация (KYC)</h3><p class="note">${KYC_NAME[u.kyc]}${u.kyc_note ? ` · ${esc(u.kyc_note)}` : ''}. Документы игрок присылает боту — они в разделе «Поддержка».</p>
-      <div class="acts wrap"><button class="mini add" data-kyc="approved">Одобрить</button><button class="mini" data-kyc="more">Нужны ещё</button><button class="mini" data-kyc="rejected">Отклонить</button></div></div>
     <div class="panel"><h3>Санкции</h3><div class="acts wrap"><button class="mini" data-sn="warn">Предупредить</button><button class="mini" data-sn="limit">Лимит ставки</button><button class="mini" data-sn="noboost">Запрет бустов</button><button class="mini" data-sn="tempban">Бан на время</button>
       <button class="mini ${u.banned ? 'add' : ''}" id="ban">${u.banned ? 'Разбанить' : 'Бан навсегда'}</button><button class="mini add" data-sn="clear">Снять всё</button></div><p class="note">Игрок получает сообщение от бота о каждой санкции.</p></div>
     ${can('money') ? `<div class="panel"><h3>Изменить баланс</h3><input class="field" id="adjAmt" inputmode="decimal" autocomplete="off" placeholder="Сумма, $"><input class="field" id="adjNote" maxlength="120" autocomplete="off" placeholder="Причина — обязательно (видна в истории игрока)">
@@ -256,7 +252,6 @@ SCREENS.user = async ({ id, tab = 'tx' } = {}) => {
   $('uFreeze').onclick = () => act(() => adminApi('user/edit', { id, patch: { frozen: !u.frozen } }), u.frozen ? 'Разморожен' : 'Заморожен: не может играть и выводить');
   $('uFlag').onclick = async () => { const note = await askText('Что подозрительно?', 'например: мультиаккаунт'); if (note != null) act(() => adminApi('flag', { id, note }), 'Отмечен в антифроде'); };
   $('ban').onclick = async () => { const note = u.banned ? '' : await askText('Причина бана (запишется в журнал):', ''); if (note == null) return; act(() => adminApi('ban', { id, banned: !u.banned, note }), u.banned ? 'Разбанен' : 'Забанен'); };
-  on('[data-kyc]', async (x) => { const note = x.kyc === 'approved' ? '' : await askText('Комментарий игроку:', x.kyc === 'more' ? 'Пришлите селфи с паспортом' : 'Документы не читаются'); if (note == null) return; act(() => adminApi('kyc', { id, status: x.kyc, note }), 'Статус верификации изменён, игроку отправлено сообщение'); });
   on('[data-sn]', async (x) => {
     let value = 0;
     if (x.sn === 'limit') { const v = await askText('Максимальная ставка, $ (0 — без лимита):', '1'); if (v == null) return; value = Number(String(v).replace(',', '.')); }
@@ -301,7 +296,7 @@ SCREENS.complaints = async (status = 'open') => {
 SCREENS.support = async (status = 'open') => {
   const { items } = await adminApi('tickets', { status });
   body(`${aSeg('tSeg', [['open', 'Новые'], ['answered', 'Отвечены'], ['closed', 'Закрыты']], status)}
-    <div class="panel">${items.map((t) => `<div class="li click" data-ticket="${t.id}"><div><b>№${t.id} · ${esc(t.name || t.user)}${t.kyc ? ' <i class="tag warn">документы</i>' : ''}</b><span>${ago(t.updated)} назад · ${esc(t.last)}</span></div></div>`).join('') || '<div class="muted pad">Обращений нет</div>'}</div>
+    <div class="panel">${items.map((t) => `<div class="li click" data-ticket="${t.id}"><div><b>№${t.id} · ${esc(t.name || t.user)}${t.kyc ? ' <i class="tag warn">файлы</i>' : ''}</b><span>${ago(t.updated)} назад · ${esc(t.last)}</span></div></div>`).join('') || '<div class="muted pad">Обращений нет</div>'}</div>
     <p class="note">Игроки пишут боту — сообщения попадают сюда, ответ уходит им в бота.${wallet?.bot ? ` Бот: @${esc(wallet.bot)}` : ''}</p>`);
   on('#tSeg button', (d) => SCREENS.support(d.v));
   on('[data-ticket]', (d) => showAdmin('ticket', { id: Number(d.ticket) }));
@@ -309,12 +304,11 @@ SCREENS.support = async (status = 'open') => {
 
 SCREENS.ticket = async ({ id }) => {
   const { ticket: t, messages, replies } = await adminApi('ticket', { id });
-  body(`<div class="panel"><h3>№${t.id} · ${userLink(t.user, t.name)} · баланс ${aUsd(t.balance || 0)} $ · KYC: ${KYC_NAME[t.kyc] || t.kyc}</h3>
+  body(`<div class="panel"><h3>№${t.id} · ${userLink(t.user, t.name)} · баланс ${aUsd(t.balance || 0)} $</h3>
       <div class="tmsgs">${messages.map((m) => `<div class="tmsg ${m.admin ? 'mine' : ''}"><span>${when(m.ts)}</span>${m.file ? `<div class="tfile" data-file="${esc(m.file)}" data-kind="${esc(m.kind)}">Загружаем файл…</div>` : ''}${m.text ? `<p>${esc(m.text)}</p>` : ''}</div>`).join('')}</div></div>
     <div class="panel"><div class="chips flt">${replies.map((r, i) => `<button data-tpl="${i}">${esc(r.slice(0, 28))}…</button>`).join('')}</div>
       <textarea class="field area" id="tText" maxlength="2000" placeholder="Ответ игроку…"></textarea>
       <div class="row2"><button class="big ghost" id="tSendClose">Ответить и закрыть</button><button class="big" id="tSend">Ответить</button></div><div id="tMsg"></div></div>
-    ${t.kyc && can('players') ? '<div class="panel"><h3>Документы: верификация</h3><div class="acts wrap"><button class="mini add" data-kyc="approved">Одобрить KYC</button><button class="mini" data-kyc="more">Нужны ещё</button><button class="mini" data-kyc="rejected">Отклонить</button></div></div>' : ''}
     <button class="big ghost" id="tClose">Закрыть без ответа</button>`);
   bindUsers('support');
   on('[data-tpl]', (d) => { $('tText').value = replies[Number(d.tpl)]; });
@@ -322,7 +316,6 @@ SCREENS.ticket = async ({ id }) => {
   $('tSend').onclick = () => send(false);
   $('tSendClose').onclick = () => send(true);
   $('tClose').onclick = async () => { await adminApi('ticket/close', { id }); showAdmin('support'); };
-  on('[data-kyc]', async (d) => { const note = d.kyc === 'approved' ? '' : await askText('Комментарий игроку:', ''); if (note == null) return; await adminApi('kyc', { id: t.user, status: d.kyc, note }); say('tMsg', 'Статус верификации изменён'); });
   // файлы игрока (паспорт, селфи) показываем только здесь, загружая через сервер
   document.querySelectorAll('[data-file]').forEach(async (el) => {
     try {
@@ -529,7 +522,7 @@ SCREENS.set = async () => {
       <h3>Суточный предел трат на бусты, $</h3>${f('bd0', 'Столы T1–T2', m(B.daily[0]))}${f('bd1', 'Столы T3–T4', m(B.daily[1]))}${f('bd2', 'Столы T5 и выше', m(B.daily[2]))}</div>
     <div class="panel"><h3>Пополнение</h3>${f('dMin', 'Минимум, $', m(cfg.deposit.min))}${f('dMax', 'Максимум, $', m(cfg.deposit.max))}${f('dPct', 'Комиссия, %', cfg.deposit.feePct)}${f('dFix', 'Фикс. комиссия, $', m(cfg.deposit.feeFixed))}</div>
     <div class="panel"><h3>Вывод</h3>${f('wMin', 'Минимум, $', m(cfg.withdraw.min))}${f('wPct', 'Комиссия, %', cfg.withdraw.feePct)}${f('wFix', 'Фикс. комиссия, $', m(cfg.withdraw.feeFixed))}${f('wAuto', 'Автовыплата до, $', m(cfg.withdraw.autoLimit))}${f('wDay', 'Лимит в сутки, $', m(cfg.withdraw.dailyLimit))}
-      ${f('wTurn', 'Оборот для вывода, × от пополнений', cfg.turnoverRatio)}${f('wNew', 'Задержка для новых аккаунтов, ч (0 — нет)', cfg.newAccountWithdrawHours)}${f('kycOver', 'KYC обязателен для вывода от, $ (0 — нет)', m(cfg.kyc.withdrawOver))}${f('pWager', 'Отыгрыш бонусов, × (0 — сразу)', cfg.promoWager)}${f('secOver', 'Код из бота для сумм от, $', m(cfg.sec.confirmOver))}</div>
+      ${f('wTurn', 'Оборот для вывода, × от пополнений', cfg.turnoverRatio)}${f('wNew', 'Задержка для новых аккаунтов, ч (0 — нет)', cfg.newAccountWithdrawHours)}${f('pWager', 'Отыгрыш бонусов, × (0 — сразу)', cfg.promoWager)}${f('secOver', 'Код из бота для сумм от, $', m(cfg.sec.confirmOver))}</div>
     <div class="panel"><h3>Антифрод: пороги</h3>${f('frIp', 'IP за час, больше — тревога', F.ipPerHour, 1)}${f('frAcc', 'Аккаунтов на один IP — тревога', F.accountsPerIp, 1)}${f('frWd', 'Выводы за сутки от, $', m(F.withdrawDay))}${f('frQuick', '«Пополнил и вывел» в пределах, мин', F.quickOutMinutes, 1)}
       ${f('frStreak', 'Побед подряд — тревога', F.winStreak, 1)}${f('frPot', 'Крупный банк для новых аккаунтов, $', m(F.bigPot))}${f('frNew', 'Новый аккаунт — моложе, ч', F.newAccountHours, 1)}
       <h3>Автозаморозка по правилу</h3>${RULES.map(([k, t]) => sw(`af_${k}`, t, F.autoFreeze[k])).join('')}${sw('alertsOn', 'Присылать мне в бота тревоги, выводы на проверку и новые обращения', cfg.alerts)}</div>
@@ -550,7 +543,7 @@ SCREENS.set = async () => {
     for (const n of [2, 3, 4]) payouts[n] = [...document.querySelectorAll(`[data-pay^="${n}:"]`)].map((i) => Number(i.value));
     const patch = {
       payouts, minStake: micro('sMin'), maxStake: micro('sMax'), turnoverRatio: v('wTurn'), newAccountWithdrawHours: v('wNew'), promoWager: v('pWager'),
-      kyc: { withdrawOver: micro('kycOver') }, sec: { confirmOver: micro('secOver') }, alerts: ck('alertsOn'),
+      sec: { confirmOver: micro('secOver') }, alerts: ck('alertsOn'),
       features: { undo: ck('ffUndo'), hint: ck('ffHint'), peek: ck('ffPeek'), chat: ck('ffChat'), promo: ck('ffPromo') },
       deposit: { min: micro('dMin'), max: micro('dMax'), feePct: v('dPct'), feeFixed: micro('dFix') },
       withdraw: { min: micro('wMin'), feePct: v('wPct'), feeFixed: micro('wFix'), autoLimit: micro('wAuto'), dailyLimit: micro('wDay') },

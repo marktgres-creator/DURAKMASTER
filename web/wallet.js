@@ -61,6 +61,7 @@ function paintBalance() {
 async function loadWallet() {
   try {
     wallet = await api('me');
+    applyEquip(wallet.equip);
   } catch {
     wallet = null;
   }
@@ -74,32 +75,15 @@ function openPay(url) {
   else tg.openLink(url);
 }
 
-// Платные столы только для совершеннолетних: подтверждение возраста запоминается на сервере.
-function showAgeGate(next) {
-  setScreen(`<div class="head"><h2>Платные столы</h2><p class="muted">Игра на деньги доступна только с 18 лет и там, где это разрешено законом.</p></div>
-    <div class="panel"><p class="note">Нажимая кнопку, вы подтверждаете, что вам исполнилось 18 лет и что участие в играх на деньги разрешено в вашей стране.</p></div>
-    <button class="big" id="ageYes">Мне есть 18 лет</button><button class="big ghost" id="ageNo">Назад</button><div class="err"></div>`);
-  $('ageNo').onclick = showMenu;
-  $('ageYes').onclick = async () => {
-    try {
-      await api('adult', {});
-      await loadWallet();
-      next();
-    } catch (e) {
-      document.querySelector('#screen .err').textContent = e.message;
-    }
-  };
-}
-
-const KIND = { promo: 'Бонус по промокоду', deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш', boost: 'Буст', boost_refund: 'Возврат буста', admin_debit: 'Списание администрацией', admin_credit: 'Начисление от администрации' };
+const KIND = { shop: 'Покупка в магазине', promo: 'Бонус по промокоду', deposit: 'Пополнение', withdraw: 'Вывод', withdraw_refund: 'Возврат вывода', hold: 'Ставка', release: 'Возврат ставки', prize: 'Выигрыш', boost: 'Буст', boost_refund: 'Возврат буста', admin_debit: 'Списание администрацией', admin_credit: 'Начисление от администрации' };
 const STATUS = { pending: 'ждём оплату', paid: 'зачислено', expired: 'истёк', processing: 'в обработке', review: 'на проверке', done: 'выплачено', failed: 'отказ, деньги возвращены', rejected: 'отклонено, деньги возвращены' };
 const when = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function showWallet(notice = '') {
   setScreen(`<div class="head"><h2>Кошелёк</h2></div><div class="panel center balcard"><div class="muted">Баланс</div><div class="bignum" data-balance>…</div><div class="muted" id="wHeld"></div><div class="muted small">USDT · CryptoBot и xRocket</div></div>
     <div class="row2"><button class="big" id="wDep">Пополнить</button><button class="big ghost" id="wOut">Вывести</button></div>
-    <div class="note ok" id="wNote">${esc(notice)}</div><div id="wBody"></div><div class="err"></div>`, 'wallet');
-  $('wDep').onclick = () => (wallet?.adult || true) && showDeposit();
+    <div class="note ok" id="wNote">${esc(notice)}</div><div id="wBody"></div><div class="err"></div>`, 'me');
+  $('wDep').onclick = () => (wallet && !wallet.terms ? showTermsGate(() => showWallet()) : showDeposit());
   $('wOut').onclick = showWithdraw;
   if (!(await loadWallet())) return void (document.querySelector('#screen .err').textContent = 'Кошелёк недоступен. Попробуйте позже.');
   $('wHeld').textContent = wallet.held ? `в ставках: ${money(wallet.held)} $` : '';
@@ -111,13 +95,10 @@ async function showWallet(notice = '') {
     ...hist.withdrawals.filter((w) => ['processing', 'review'].includes(w.status)).map((w) => `<div class="li"><div><b>Вывод ${money(w.amount)} $</b><span>${STATUS[w.status]}${w.note ? ` · ${esc(w.note)}` : ''}</span></div></div>`),
   ].join('');
   const tx = hist.tx.map((t) => `<div class="li"><div><b>${KIND[t.kind] || t.kind}</b><span>${when(t.ts)}</span></div><em class="${t.amount >= 0 ? 'plus' : 'minus'}">${t.amount >= 0 ? '+' : '−'}${money(Math.abs(t.amount))} $</em></div>`).join('');
-  const KYC_LABEL = { none: 'не пройдена', pending: 'документы на проверке', approved: 'пройдена ✓', rejected: 'отклонена', more: 'нужны ещё документы' };
   const promoOn = wallet.cfg?.features?.promo !== false;
   $('wBody').innerHTML = `${rows ? `<div class="panel"><h3>В ожидании</h3>${rows}</div>` : ''}
     ${promoOn ? '<div class="panel"><h3>Промокод</h3><div class="say promo"><input id="promoIn" maxlength="24" placeholder="Введите промокод" autocomplete="off"><button type="button" class="mini add" id="promoGo">Активировать</button></div><div class="err" id="promoErr"></div></div>' : ''}
-    <div class="panel"><h3>Верификация</h3><div class="li"><div><b>${KYC_LABEL[wallet.kyc] || wallet.kyc}</b><span>${wallet.cfg?.kycOver ? `нужна для вывода от ${money(wallet.cfg.kycOver)} $` : 'нужна по запросу поддержки'}${wallet.kycNote ? ` · ${esc(wallet.kycNote)}` : ''}</span></div>${wallet.kyc !== 'approved' && wallet.bot ? '<button class="mini add" id="kycGo">Пройти</button>' : ''}</div></div>
     <div class="panel"><h3>История</h3>${tx || '<div class="muted pad">Пока пусто</div>'}</div>`;
-  if ($('kycGo')) $('kycGo').onclick = () => window.Telegram.WebApp.showAlert ? window.Telegram.WebApp.showAlert('Откроется чат с ботом. Пришлите туда фото паспорта (разворот с фото) и селфи с паспортом в руке — поддержка проверит и ответит там же.', openBot) : openBot();
   if ($('promoGo')) {
     $('promoGo').onclick = async () => {
       try {
@@ -222,7 +203,7 @@ async function showWithdraw() {
   if (!wallet && !(await loadWallet())) return showWallet();
   amountForm({
     title: 'Вывести', cfgKey: 'withdraw', presets: [5, 10, 25, 50], button: 'Вывести',
-    hint: 'Выплата идёт на ваш аккаунт в выбранном кошельке. Заранее откройте его бота (@CryptoBot или @xRocket) и нажмите Start, иначе перевод не дойдёт. Крупные выводы проверяются вручную.',
+    hint: 'Выплата идёт на ваш аккаунт в выбранном кошельке. Заранее откройте его бота (@CryptoBot или @xRocket) и нажмите Start, иначе перевод не дойдёт. Крупные выводы и выводы новых аккаунтов проверяются вручную.',
     onSubmit: async (provider, amount) => {
       const w = await api('withdraw', { provider, amount: amount / 1e6 });
       await loadWallet();

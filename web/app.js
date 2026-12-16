@@ -78,6 +78,7 @@ function connect() {
     if (msg.type === 'chatlog') return loadChat(msg.messages);
     if (msg.type === 'chat') return onChat(msg.msg);
     if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
+    if (msg.type === 'reward') return window.showReward?.(msg);
     if (msg.type === 'kicked') return onKicked(msg.reason);
     if (msg.type === 'peek') return showPeek(msg.seat, msg.cards, msg.ms);
     if (msg.type === 'toast') return flash(msg.text);
@@ -85,6 +86,7 @@ function connect() {
     createOpts = null;
     prev = state;
     state = msg.type === 'lobby' ? lobbyState(msg) : msg;
+    playDiff(prev, state);
     selected = null;
     deadlineAt = Date.now() + (msg.timeLeft || 0);
     readyAt = Date.now() + (msg.readyLeft || 0);
@@ -117,12 +119,28 @@ function onError(message) {
   setTimeout(() => state && render(), 1500);
 }
 
+// Звуки по изменениям на столе: раздача, карта на стол, «беру», «бито», победа и поражение.
+function playDiff(a, b) {
+  if (!b || b.lobby) return;
+  if (!a || a.lobby || a.round !== b.round) { sound.play('shuffle'); setTimeout(() => sound.play('deal'), 650); return; }
+  if (b.over && !a.over) {
+    const won = b.loser !== b.you && b.loser !== null && !b.players[b.you]?.gone;
+    sound.play(b.loser === null ? 'bito' : won ? 'win' : 'lose');
+    sound.buzz(won ? 'medium' : 'heavy');
+    return;
+  }
+  const cards = (g) => g.table.reduce((n, p) => n + (p.d ? 2 : 1), 0);
+  if (cards(b) > cards(a)) sound.play('card');
+  else if (a.table.length && !b.table.length) sound.play(a.taking ? 'take' : 'bito');
+  if (b.deckCount < a.deckCount) setTimeout(() => sound.play('deal'), 220);
+}
+
 function button(text, onClick, disabled = false) {
   const b = document.createElement('button');
   b.className = 'action';
   b.textContent = text;
   b.disabled = disabled;
-  if (onClick) b.onclick = onClick;
+  if (onClick) b.onclick = () => { sound.play('tap'); onClick(); };
   return b;
 }
 
@@ -176,6 +194,7 @@ function loadChat(messages) {
 
 function onChat(m) {
   addChat(m);
+  if (!m.mine) sound.play('chat');
   const inGame = state && !screenEl.classList.contains('show');
   if (!inGame || chatOpen) return;
   showBubble(m.seat, m.text);
@@ -216,12 +235,16 @@ window.visualViewport?.addEventListener('scroll', fitSheet);
 
 
 // ---------- реакции ----------
-const STK = window.STICKERS;
-const REACTION_IDS = Object.keys(STK);
-$('reactPanel').innerHTML = REACTION_IDS.map((id) => `<button data-id="${id}" aria-label="${window.STICKER_NAMES[id]}">${STK[id]}</button>`).join('');
+// Панель реакций — личный набор эмоций игрока (меняется в профиле).
+const mySet = () => (wallet?.emoset?.length ? wallet.emoset : Object.keys(window.STICKERS));
+function paintReactPanel() {
+  $('reactPanel').innerHTML = mySet().map((id) => `<button data-id="${id}" aria-label="${esc(window.STICKER_NAMES?.[id] || id)}">${emoHTML(id)}</button>`).join('');
+}
+paintReactPanel();
 // Нажали на свою аватарку — открылась панель реакций. После выбора она остаётся открытой, чтобы можно было слать подряд.
 function toggleReact() {
   if (!state || chatOpen) return;
+  if ($('reactPanel').hidden) paintReactPanel();
   $('reactPanel').hidden = !$('reactPanel').hidden;
   $('reactPanel').style.bottom = `${$('bar').offsetHeight + 12}px`;
 }
@@ -244,12 +267,14 @@ function anchorFor(seat, width, height) {
 }
 
 function showReaction(seat, id) {
-  if (!STK[id]) return;
+  const html = emoHTML(id);
+  if (!html) return;
   const a = anchorFor(seat, 64, 64);
   if (!a) return;
+  sound.play('react');
   const el = document.createElement('div');
   el.className = 'react';
-  el.innerHTML = STK[id];
+  el.innerHTML = html;
   // при спаме реакции не должны ложиться ровно друг на друга: чуть разбрасываем и держим не больше шести на игрока
   const jitter = () => (Math.random() - 0.5) * 30;
   el.dataset.seat = seat;
@@ -276,9 +301,9 @@ function showBubble(seat, text) {
 // ---------- возможности: отмена хода, подглядеть карты, подсветка ходов ----------
 // Пока бесплатные, но сервер даёт каждую ограниченное число раз за партию (в будущем будут платными).
 const PERK_ICONS = {
-  undo: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="11" y="9" width="15" height="19" rx="3" fill="#fde8eb" stroke-width="2"/><path d="M13 7H9m0 0 3.2-3.2M9 7l3.2 3.2"/><path d="M9 7c0 6.5 4 9 9 9"/></svg>',
-  peek: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16C7.5 8.5 24.5 8.5 29 16C24.5 23.5 7.5 23.5 3 16Z" fill="#fde8eb"/><circle cx="16" cy="16" r="4.2" fill="#d4182c"/></svg>',
-  hint: '<svg viewBox="0 0 32 32" fill="none" stroke="#d4182c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="8" width="15" height="20" rx="3" fill="#fde8eb" stroke-width="2"/><path d="M24.5 3.5l1.4 3.6 3.6 1.4-3.6 1.4-1.4 3.6-1.4-3.6-3.6-1.4 3.6-1.4Z" fill="#ffd84a"/></svg>',
+  undo: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 9 6 14l5 5"/><path d="M6.5 14H19a7 7 0 0 1 0 14h-4"/></svg>',
+  peek: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16C7.5 8.5 24.5 8.5 29 16C24.5 23.5 7.5 23.5 3 16Z"/><circle cx="16" cy="16" r="4.5" fill="#fff"/></svg>',
+  hint: '<svg viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3.5a8.5 8.5 0 0 0-5 15.4V22h10v-3.1A8.5 8.5 0 0 0 16 3.5Z"/><path d="M12 26.5h8M13.5 30h5"/></svg>',
 };
 const PERK_NAMES = { undo: 'Undo', peek: 'Peek', hint: 'Hint' };
 let peekPick = false; // ждём, чьи карты подсмотреть (в партии на троих и больше)
@@ -334,7 +359,7 @@ function showPeek(seat, cards, ms) {
   el.className = 'peek';
   const w = Math.min(54, Math.floor((S.W - 40) / (0.38 + 0.62 * cards.length)));
   el.style.cssText = `--w:${w}px;--h:${Math.round(w * 1.45)}px;visibility:hidden`;
-  el.innerHTML = cards.map((c) => `<div class="card${c[1] === 'H' || c[1] === 'D' ? ' red' : ''}">${faceHTML(c)}</div>`).join('');
+  el.innerHTML = cards.map((c) => `<div class="card s${c[1]}${c[1] === 'H' || c[1] === 'D' ? ' red' : ''}">${faceHTML(c)}</div>`).join('');
   $('avatars').append(el);
   const left = Math.min(Math.max(sp.cx - el.offsetWidth / 2, 8), S.W - el.offsetWidth - 8);
   el.style.cssText += `;left:${left}px;top:${sp.top + 72}px;visibility:visible`;
@@ -352,8 +377,9 @@ const SCREEN_HEAD = '<h1>Durak Master<small>Дурак онлайн с друз�
 const NAV_ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const NAV = [
   ['home', 'Играть', NAV_ICON('<rect x="3.5" y="6.5" width="11" height="15" rx="2.2"/><path d="M8.5 3.5h10a2 2 0 0 1 2 2V18"/><path d="M9 11.5l-1.6 2.2L9 16l1.6-2.3z" fill="currentColor"/>'), () => showMenu()],
+  ['top', 'Топ', NAV_ICON('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/>'), () => showTop()],
+  ['shop', 'Магазин', NAV_ICON('<path d="M4 9h16l-1.2 10.2a2 2 0 0 1-2 1.8H7.2a2 2 0 0 1-2-1.8Z"/><path d="M8.5 9V7a3.5 3.5 0 0 1 7 0v2"/>'), () => showShop()],
   ['hall', 'Чат', NAV_ICON('<path d="M4 5.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"/><path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="3"/>'), () => showHall()],
-  ['wallet', 'Кошелёк', NAV_ICON('<path d="M5 7V6a2 2 0 0 1 2-2h10v3"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="16.5" cy="13.5" r="1.4" fill="currentColor"/>'), () => showWallet()],
   ['me', 'Профиль', NAV_ICON('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'), () => showProfile()],
 ];
 
@@ -409,6 +435,7 @@ const channelsOf = () => wallet?.cfg?.subscribe?.channels?.filter((c) => c.url) 
 // Главная: кто вы и баланс, быстрая игра, поиск и создание стола, открытые столы, канал новостей.
 function showMenu() {
   clearInterval(findTimer);
+  if (wallet && !wallet.terms) return showTermsGate(showMenu);
   if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
   const name = myName();
   setScreen(`<div class="topbar"><button class="who" id="toMe">${photoOf({ name, photo: me.photo_url })}<div><b>${esc(name)}</b><span id="whoSub">Добро пожаловать за стол</span></div></button>
@@ -439,6 +466,7 @@ function showMenu() {
   };
   loadWallet().then(() => {
     if (screenEl.dataset.tab !== 'home') return;
+    if (wallet && !wallet.terms) return showTermsGate(showMenu);
     if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
     if (wallet?.admin && $('adm')) $('adm').hidden = false;
     banner();
@@ -467,24 +495,31 @@ async function quickGame() {
   create({ seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 });
 }
 
-// Профиль: своя статистика, история, канал, админка.
+// Профиль: статистика, достижения и пин, кошелёк, настройки, поддержка, канал, админка.
 async function showProfile() {
   const name = myName();
   const draw = () => {
     const st = wallet?.stats || { games: 0, wins: 0, losses: 0, draws: 0, best: 0, turnover: 0 };
     const rate = st.games ? Math.round((st.wins / st.games) * 100) : 0;
     const ch = channelsOf()[0];
+    const frame = wallet?.equip?.frame || 'frame_none';
     setScreen(`<div class="head"><h2>Профиль</h2></div>
-      <div class="panel profile"><div class="bigpic">${photoOf({ name, photo: me.photo_url })}</div><h2>${esc(name)}</h2>${me.username ? `<div class="muted">@${esc(me.username)}</div>` : ''}
+      <div class="panel profile"><div class="bigpic ${frame}">${photoOf({ name, photo: me.photo_url })}</div><h2>${esc(name)} ${pinHTML(wallet?.pin, 'pin big')}</h2>${me.username ? `<div class="muted">@${esc(me.username)}</div>` : ''}
         <div class="stats3"><div><b>${st.games}</b><span>партий</span></div><div><b>${st.wins}</b><span>побед</span></div><div><b>${rate}%</b><span>доля побед</span></div></div>
         <div class="kv"><span>Был дураком</span><b>${st.losses}</b><span>Ничьих</span><b>${st.draws}</b><span>Лучший выигрыш</span><b>${st.best ? `+${money(st.best)} $` : '—'}</b><span>Оборот ставок</span><b>${money(st.turnover || 0)} $</b></div></div>
       <div class="panel menu">
-        <button class="row" id="pHist">${ICON.history}<span>История операций</span>${ICON.chevron}</button>
+        <button class="row" id="pAch">${IC('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/>')}<span>Достижения<em>закрепите любимое — его увидят за столом</em></span>${ICON.chevron}</button>
+        <button class="row" id="pEmo">${IC('<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01" stroke-width="2.6"/>')}<span>Мой набор эмоций</span>${ICON.chevron}</button>
+        <button class="row" id="pWal">${ICON.wallet}<span>Кошелёк<em>${wallet ? `${money(wallet.balance)} $` : ''}</em></span>${ICON.chevron}</button>
+        <button class="row" id="pSet">${IC('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>')}<span>Настройки<em>звук, музыка, вибрация, топ</em></span>${ICON.chevron}</button>
         ${wallet?.bot ? `<button class="row" id="pHelp">${IC('<path d="M4 13a8 8 0 1 1 16 0v4a2 2 0 0 1-2 2h-2v-6h4M4 13v4a2 2 0 0 0 2 2h2v-6H4"/>')}<span>Поддержка<em>Ответим в чате с ботом</em></span>${ICON.chevron}</button>` : ''}
         ${ch ? `<button class="row" id="pChan">${ICON.news}<span>${esc(ch.title || 'Наш канал')}</span>${ICON.chevron}</button>` : ''}
         ${wallet?.admin ? `<button class="row" id="pAdm">${ICON.admin}<span>Админка</span>${ICON.chevron}</button>` : ''}
       </div><div class="err"></div>`, 'me');
-    $('pHist').onclick = () => showWallet();
+    $('pAch').onclick = () => showAchievements();
+    $('pEmo').onclick = () => showEmoSet();
+    $('pWal').onclick = () => showWallet();
+    $('pSet').onclick = () => showPrefs();
     if ($('pHelp')) $('pHelp').onclick = openBot;
     if ($('pChan')) $('pChan').onclick = () => tg.openTelegramLink(ch.url);
     if ($('pAdm')) $('pAdm').onclick = () => showAdmin();
@@ -529,9 +564,10 @@ function showProfileCard(p) {
   wrap.id = 'pm';
   wrap.className = 'modal';
   const since = p.since ? new Date(p.since).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) : '';
-  wrap.innerHTML = `<div class="card"><button class="x" aria-label="Закрыть">×</button><div class="bigpic">${photoOf(p)}</div><h2>${esc(p.name || 'Игрок')}</h2>${since ? `<div class="muted">в игре с ${since}</div>` : ''}
+  wrap.innerHTML = `<div class="card"><button class="x" aria-label="Закрыть">×</button><div class="bigpic ${p.frame || ''}">${photoOf(p)}</div><h2>${esc(p.name || 'Игрок')} ${pinHTML(p.pin, 'pin big')}</h2>${since ? `<div class="muted">в игре с ${since}</div>` : ''}
     <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>доля побед</span></div></div>
-    <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b></div>
+    <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b>${p.bestStreak ? `<span>Лучшая серия побед</span><b>${p.bestStreak}</b>` : ''}</div>
+    ${p.achs?.length ? `<div class="achrow"><span>Достижения · ${p.achCount}</span><div>${p.achs.map((a) => pinHTML(a, 'pin mid')).join('')}</div></div>` : ''}
     ${Number.isInteger(p.seat) && state && p.seat !== state.you ? '<button class="big ghost slim" id="reportBtn">Пожаловаться</button>' : ''}</div>`;
   document.body.append(wrap);
   if ($('reportBtn')) {
@@ -649,7 +685,7 @@ async function showSettings() {
 function startCreate() {
   const err = (t) => { document.querySelector('#screen .err').textContent = t; };
   if (form.stake > 0) {
-    if (!wallet?.adult) return showAgeGate(showSettings);
+    if (!wallet?.terms) return showTermsGate(showSettings);
     if (wallet.balance < Math.round(form.stake * 1e6)) return err(`Не хватает денег на ставку: на балансе ${money(wallet.balance)} $. Пополните кошелёк.`);
   }
   create({ ...form, stake: Math.round(form.stake * 1e6) });
@@ -674,7 +710,7 @@ function tableRow(t) {
 async function joinTable(id, stake) {
   if (stake > 0) {
     if (!wallet) await loadWallet();
-    if (!wallet?.adult) return showAgeGate(() => joinTable(id, stake));
+    if (!wallet?.terms) return showTermsGate(() => joinTable(id, stake));
     if (wallet.balance < stake) return showMessage(`Недостаточно средств: ставка ${money(stake)} $, на балансе ${money(wallet.balance)} $`, true);
   }
   join(id);
@@ -873,7 +909,7 @@ const GHOST = '<div class="ghostface"><svg viewBox="0 0 32 32" fill="none" strok
 function spawn(item, S, spots) {
   const el = document.createElement('div');
   const red = item.face && (item.face[1] === 'H' || item.face[1] === 'D');
-  el.className = `card${item.face ? '' : ' back'}${red ? ' red' : ''}${item.ghost ? ' ghost' : ''}`;
+  el.className = `card${item.face ? ` s${item.face[1]}` : ' back'}${red ? ' red' : ''}${item.ghost ? ' ghost' : ''}`;
   el.innerHTML = item.ghost ? GHOST : item.face ? faceHTML(item.face) : '<div class="face"></div>';
   let from = item.ghost ? { x: item.x, y: item.y, s: 0.5 } : item.from || { ...S.deck, r: -20 };
   if (item.zone === 'table') {
@@ -1049,7 +1085,7 @@ function avatar(el, p, o) {
   const badge = o.defending ? ICON_SHIELD : o.ready ? ICON_TICK : '';
   const net = o.net == null ? '' : `<i class="net ${o.net > 0 ? 'plus' : o.net < 0 ? 'minus' : ''}">${o.net > 0 ? '+' : o.net < 0 ? '−' : '±'}${money(Math.abs(o.net))}</i>`;
   const crown = o.crown ? `<div class="crown${o.drop ? ' drop' : ''}">${CROWN}</div>` : '';
-  el.innerHTML = `<div class="pic">${photoOf(p)}${o.count == null ? '' : `<b class="cnt">${o.count}</b>`}${badge}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div>${net}${crown}</div>`;
+  el.innerHTML = `<div class="pic ${p.frame || ''}">${photoOf(p)}${pinHTML(p.pin, 'pin av')}${o.count == null ? '' : `<b class="cnt">${o.count}</b>`}${badge}<svg class="ringsvg" viewBox="0 0 64 64"><rect class="track" x="2" y="2" width="60" height="60" rx="16"/>${ring}</svg><div class="nm">${esc(p.name || '')}</div>${net}${crown}</div>`;
   const c = el.querySelector('.ring');
   if (c) {
     c.getBoundingClientRect();
@@ -1158,6 +1194,52 @@ function render() {
   $('actions').replaceChildren(...actions);
   draw();
 }
+
+// Внимание на своём ходу: за 10 секунд — «дзиньк», вибрация и стрелка к нужной кнопке (или к картам, если надо сходить),
+// последние 5 секунд тихо тикают. То же в окне «Играть ещё?».
+let nudgeKey = '';
+let tickSec = -1;
+setInterval(() => {
+  const el = $('nudge');
+  const hide = () => { el.hidden = true; };
+  if (!state || state.lobby || screenEl.classList.contains('show') || chatOpen) return hide();
+  let left;
+  let key;
+  if (state.over) {
+    if (!state.readyLeft || state.ready?.[state.you] || state.players[state.you]?.gone) return hide();
+    left = readyAt - Date.now();
+    key = `ready:${state.round}`;
+  } else {
+    if (state.actor !== state.you || state.paused) return hide();
+    left = deadlineAt - Date.now();
+    key = `turn:${state.round}:${state.attacker}:${state.defender}:${state.table.length}:${state.table.filter((x) => x.d).length}:${state.taking}:${state.passed.length}`;
+  }
+  if (left > 10_000 || left <= 0) return hide();
+  if (nudgeKey !== key) {
+    nudgeKey = key;
+    sound.play('ding');
+    sound.buzz('warn');
+  }
+  const sec = Math.ceil(left / 1000);
+  if (sec <= 5 && sec !== tickSec) { tickSec = sec; sound.play('tick'); }
+  const btn = $('actions').querySelector('.action:not(:disabled)');
+  let x;
+  let y;
+  if (btn) {
+    const r = btn.getBoundingClientRect();
+    x = r.left + r.width / 2;
+    y = r.top - 6;
+  } else {
+    const S = sizes();
+    x = S.W / 2;
+    y = S.handY - 30;
+  }
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+  el.classList.toggle('hand', !btn);
+  el.querySelector('b').textContent = sec;
+  el.hidden = false;
+}, 250);
 
 addEventListener('resize', () => state && !chatOpen && draw());
 // Свернул игру — сервер знает, что звать его надо сообщением от бота.
