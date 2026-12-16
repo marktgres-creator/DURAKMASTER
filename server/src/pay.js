@@ -56,15 +56,37 @@ async function request(f, url, init, log, op) {
   return { res, json, text };
 }
 
+async function hmacHex(keyBytes, text) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Понятные подсказки к частым отказам кошельков: попадают в журнал, админку и заметку к выводу.
+const CRYPTOBOT_HINTS = {
+  METHOD_DISABLED: 'метод выключен в настройках приложения Crypto Pay: включите переводы (Transfers) в @CryptoBot → Crypto Pay → ваше приложение',
+  INSUFFICIENT_FUNDS: 'на балансе приложения CryptoBot не хватает USDT: пополните его в админке, раздел «Касса»',
+  USER_NOT_FOUND: 'получатель ещё не запускал @CryptoBot',
+  COMMENTS_NOT_ALLOWED: 'комментарии недоступны новому приложению',
+};
+const XROCKET_HINTS = {
+  amount_more_than_app_balance: 'на балансе приложения xRocket не хватает средств: пополните его в админке, раздел «Касса»',
+  payout_user_not_found: 'получатель ещё не запускал @xRocket',
+  payout_user_blocked: 'получатель заблокирован в xRocket',
+  operation_disabled: 'переводы выключены в настройках приложения xRocket',
+  amount_less_than_minimum: 'сумма меньше минимальной у xRocket',
+  unauthorized: 'ключ API не подходит: выпустите токен в @xRocket → Pay API → приложение → Settings → API Token',
+};
+
 function cryptobot(env, f, log) {
-  const token = findToken(env, CRYPTOBOT_NAMES, /crypto.*(token|key|secret)/i);
+  const token = findToken(env, CRYPTOBOT_NAMES, /crypto(?!.*webhook).*(token|key|secret)/i);
   if (!token) return null;
   const base = (env.CRYPTOBOT_API || 'https://pay.crypt.bot/api').replace(/\/$/, '');
   async function call(method, body, query) {
     const url = `${base}/${method}${query ? `?${new URLSearchParams(query)}` : ''}`;
     const { res, json, text } = await request(f, url, { method: query ? 'GET' : 'POST', headers: { 'Crypto-Pay-API-Token': token, 'content-type': 'application/json' }, body: query ? undefined : JSON.stringify(body) }, log, method);
     if (!json || json.ok !== true) {
-      const why = json?.error?.name || json?.error || `HTTP ${res.status} ${text.slice(0, 120)}`;
+      const name = json?.error?.name || (typeof json?.error === 'string' ? json.error : '');
+      const why = name ? `${name}${CRYPTOBOT_HINTS[name] ? ` (${CRYPTOBOT_HINTS[name]})` : ''}` : `HTTP ${res.status} ${text.slice(0, 120)}`;
       log?.(method, false, String(why));
       throw new ProviderError(`CryptoBot ${method}: ${why}`, res.status < 500 && !!json);
     }
@@ -75,8 +97,9 @@ function cryptobot(env, f, log) {
     id: 'cryptobot',
     enabled: true,
     token,
+    // Комментарии к счетам и переводам новым приложениям Crypto Pay недоступны, поэтому их не используем вовсе.
     async createInvoice({ amount, ref, description }) {
-      const r = await call('createInvoice', { currency_type: 'crypto', asset: 'USDT', amount: dec(amount), description, payload: ref, expires_in: 3600 });
+      const r = await call('createInvoice', { currency_type: 'crypto', asset: 'USDT', amount: dec(amount), description, payload: ref, expires_in: 3600, allow_comments: false, allow_anonymous: true });
       return { extId: String(r.invoice_id), url: r.bot_invoice_url || r.mini_app_invoice_url || r.pay_url };
     },
     async invoiceStatus(extId) {
@@ -85,51 +108,142 @@ function cryptobot(env, f, log) {
       return item?.status === 'paid' ? 'paid' : item?.status === 'expired' ? 'expired' : 'active';
     },
     async transfer({ tgUserId, amount, ref }) {
-      await call('transfer', { user_id: tgUserId, asset: 'USDT', amount: dec(amount), spend_id: ref, comment: 'Вывод из Durak Master', disable_send_notification: false });
+      await call('transfer', { user_id: tgUserId, asset: 'USDT', amount: dec(amount), spend_id: ref, disable_send_notification: false });
     },
     async balances() {
       const r = await call('getBalance', null, {});
       return (Array.isArray(r) ? r : []).map((b) => ({ asset: b.currency_code, available: Number(b.available), onhold: Number(b.onhold || 0) }));
     },
+    verify: (raw, sig) => signatureOk(token, raw, sig),
     webhookRefs: (j) => [String(j?.payload?.invoice_id ?? ''), String(j?.payload?.payload ?? '')].filter(Boolean),
   };
 }
 
+// xRocket перевёл Pay API на новый адрес (pay.api.xrocket.exchange, ключ в Authorization: Bearer, суммы строками).
+// Старый API (Legacy, заголовок Rocket-Pay-Key) ещё работает для старых приложений, поэтому: сначала новый,
+// а если ключ ему не подходит (401) — старый; что сработало, запоминаем. XROCKET_MODE=current|legacy задаёт режим явно.
 function xrocket(env, f, log) {
-  const token = findToken(env, XROCKET_NAMES, /rocket.*(token|key|secret)/i);
+  const token = findToken(env, XROCKET_NAMES, /rocket(?!.*webhook).*(token|key|secret)/i);
   if (!token) return null;
-  const base = (env.XROCKET_API || 'https://pay.xrocket.tg').replace(/\/$/, '');
-  async function call(path, body) {
-    const { res, json, text } = await request(f, `${base}${path}`, { method: body ? 'POST' : 'GET', headers: { 'Rocket-Pay-Key': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }, log, path);
-    if (!json || json.success !== true) {
-      const why = json?.message || (json?.errors ? JSON.stringify(json.errors) : `HTTP ${res.status} ${text.slice(0, 120)}`);
-      log?.(path, false, String(why));
-      throw new ProviderError(`xRocket ${path}: ${why}`, res.status < 500 && !!json);
+  const currentBase = (env.XROCKET_API || 'https://pay.api.xrocket.exchange').replace(/\/$/, '');
+  const legacyBase = (env.XROCKET_LEGACY_API || 'https://pay.xrocket.exchange').replace(/\/$/, '');
+  let mode = ['current', 'legacy'].includes(env.XROCKET_MODE) ? env.XROCKET_MODE : null;
+
+  async function current(method, path, { query, body } = {}) {
+    const url = `${currentBase}${path}${query ? `?${new URLSearchParams(query)}` : ''}`;
+    const { res, json, text } = await request(f, url, { method, headers: { Authorization: `Bearer ${token}`, accept: 'application/json', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }, log, path);
+    if (res.status < 200 || res.status >= 300) {
+      const kind = String(json?.type || '').split('/').pop();
+      const hint = XROCKET_HINTS[kind] || (res.status === 401 ? XROCKET_HINTS.unauthorized : '');
+      const why = `${json?.detail || json?.title || `HTTP ${res.status} ${text.slice(0, 120)}`}${hint ? ` (${hint})` : ''}`;
+      log?.(path, false, why);
+      const e = new ProviderError(`xRocket ${path}: ${why}`, res.status < 500 && res.status !== 429 && !!json);
+      e.status = res.status;
+      e.kind = kind;
+      throw e;
     }
     log?.(path, true, '');
+    return json;
+  }
+
+  async function legacy(path, body) {
+    const { res, json, text } = await request(f, `${legacyBase}${path}`, { method: body ? 'POST' : 'GET', headers: { 'Rocket-Pay-Key': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }, log, `legacy ${path}`);
+    if (!json || json.success !== true) {
+      const why = json?.message || (json?.errors ? JSON.stringify(json.errors) : `HTTP ${res.status} ${text.slice(0, 120)}`);
+      log?.(`legacy ${path}`, false, String(why));
+      const e = new ProviderError(`xRocket (старый API) ${path}: ${why}`, res.status < 500 && !!json);
+      e.status = res.status;
+      throw e;
+    }
+    log?.(`legacy ${path}`, true, '');
     return json.data;
   }
+
+  // Новый API, а при отказе ключа — старый. Деньги при 401 точно не двигались, поэтому повтор безопасен.
+  async function either(onCurrent, onLegacy) {
+    if (mode === 'legacy') return onLegacy();
+    try {
+      const r = await onCurrent();
+      mode = 'current';
+      return r;
+    } catch (e) {
+      if (mode || e.status !== 401) throw e;
+      const r = await onLegacy();
+      mode = 'legacy';
+      return r;
+    }
+  }
+
+  // Счета старого API помечаем префиксом L:, чтобы статус спрашивать там же, где счёт создан.
+  const legacyStatus = async (id) => {
+    const d = await legacy(`/tg-invoices/${encodeURIComponent(id)}`);
+    const paid = d?.status === 'paid' || Number(d?.paid) > 0 || (Array.isArray(d?.payments) && d.payments.length > 0) || Number(d?.paymentsCount) > 0;
+    return paid ? 'paid' : d?.status === 'expired' ? 'expired' : 'active';
+  };
+
   return {
     id: 'xrocket',
     enabled: true,
     token,
+    get mode() { return mode; },
     async createInvoice({ amount, ref, description }) {
-      const d = await call('/tg-invoices', { amount: Number(dec(amount)), numPayments: 1, currency: 'USDT', description, payload: ref, expiredIn: 3600 });
-      return { extId: String(d.id), url: d.link };
+      return either(async () => {
+        const d = await current('POST', '/api/v1/invoices', { body: { priceAmount: dec(amount), priceCurrency: 'USDT', payCurrencies: ['USDT'], numPayments: 1, clientInvoiceId: ref, description, expiresIn: 3600_000, callback: { payload: { ref } } } });
+        return { extId: String(d.id), url: d.links?.telegramBotLink || d.links?.telegramMiniAppLink || d.links?.webLink };
+      }, async () => {
+        const d = await legacy('/tg-invoices', { amount: Number(dec(amount)), numPayments: 1, currency: 'USDT', description, payload: ref, expiredIn: 3600 });
+        return { extId: `L:${d.id}`, url: d.link };
+      });
     },
     async invoiceStatus(extId) {
-      const d = await call(`/tg-invoices/${encodeURIComponent(extId)}`);
-      const paid = d?.status === 'paid' || Number(d?.paid) > 0 || (Array.isArray(d?.payments) && d.payments.length > 0) || Number(d?.paymentsCount) > 0;
-      return paid ? 'paid' : d?.status === 'expired' ? 'expired' : 'active';
+      const id = String(extId);
+      if (id.startsWith('L:')) return legacyStatus(id.slice(2));
+      try {
+        const d = await current('GET', '/api/v1/invoice', { query: { invoiceId: id } });
+        return d?.status === 'paid' ? 'paid' : ['expired', 'cancelled'].includes(d?.status) ? 'expired' : 'active';
+      } catch (e) {
+        if (e.status === 401 || e.status === 404) return legacyStatus(id); // счёт мог быть создан старым API
+        throw e;
+      }
     },
     async transfer({ tgUserId, amount, ref }) {
-      await call('/app/transfer', { tgUserId: Number(tgUserId), currency: 'USDT', amount: Number(dec(amount)), transferId: ref, description: 'Вывод из Durak Master' });
+      return either(async () => {
+        let d;
+        try {
+          d = await current('POST', '/api/v1/payouts', { body: { target: String(tgUserId), targetType: 'telegram_user_id', asset: 'USDT', amount: dec(amount), clientPayoutId: ref, description: 'Вывод из Durak Master' } });
+        } catch (e) {
+          // повтор того же вывода: кошелёк его уже принял — смотрим, чем закончился
+          if (e.kind !== 'payout_client_id_duplicate') throw e;
+          d = await current('GET', '/api/v1/payout', { query: { clientPayoutId: ref } });
+        }
+        if (d?.status === 'finished') return;
+        if (d?.status === 'failed') throw new ProviderError('xRocket: кошелёк отклонил выплату', true);
+        throw new ProviderError('xRocket: выплата ещё в обработке у кошелька, нажмите «Повторить» чуть позже', false);
+      }, async () => {
+        await legacy('/app/transfer', { tgUserId: Number(tgUserId), currency: 'USDT', amount: Number(dec(amount)), transferId: ref, description: 'Вывод из Durak Master' });
+      });
     },
     async balances() {
-      const d = await call('/app/info');
-      return (d?.balances || []).map((b) => ({ asset: b.currency, available: Number(b.balance), onhold: 0 }));
+      return either(async () => {
+        const d = await current('GET', '/api/v1/balances');
+        return (d?.balances || []).map((b) => ({ asset: b.asset, available: Number(b.available ?? b.balance ?? 0), onhold: Number(b.holds || 0) }));
+      }, async () => {
+        const d = await legacy('/app/info');
+        return (d?.balances || []).map((b) => ({ asset: b.currency, available: Number(b.balance), onhold: 0 }));
+      });
     },
-    webhookRefs: (j) => [String(j?.data?.id ?? j?.id ?? j?.invoiceId ?? ''), String(j?.data?.payload ?? j?.payload ?? '')].filter(Boolean),
+    // Новый API подписывает webhook секретом вебхуков (не ключом API): HMAC-SHA256 от «время.тело». Старый — как CryptoBot.
+    async verify(raw, sig, ts) {
+      const secret = env.XROCKET_WEBHOOK_SECRET;
+      if (ts && secret) return !!sig && (await hmacHex(enc.encode(secret), `${ts}.${raw}`)) === String(sig).toLowerCase();
+      return signatureOk(token, raw, sig);
+    },
+    webhookRefs: (j) => {
+      const inv = j?.data?.invoice;
+      if (inv) return [String(inv.id ?? ''), String(inv.clientInvoiceId ?? ''), String(inv.callback?.payload?.ref ?? '')].filter(Boolean);
+      const legacyId = String(j?.data?.id ?? j?.id ?? j?.invoiceId ?? '');
+      return [legacyId && `L:${legacyId}`, legacyId, String(j?.data?.payload ?? j?.payload ?? '')].filter(Boolean);
+    },
   };
 }
 
@@ -153,6 +267,7 @@ function mock(id, store) {
     async balances() {
       return [{ asset: 'USDT', available: 1000, onhold: 0 }];
     },
+    verify: async () => false,
     webhookRefs: (j) => [String(j?.extId ?? ''), String(j?.ref ?? '')].filter(Boolean),
   };
 }

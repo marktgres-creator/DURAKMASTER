@@ -59,9 +59,13 @@ function send(msg) {
 let reconnect;
 function connect() {
   if (!roomId) return;
+  window.closeHall?.();
   if (!window.CONFIG.SERVER_URL) return void showMessage('Сервер не настроен');
   socket = new WebSocket(`${window.CONFIG.SERVER_URL.replace(/^http/, 'ws')}/room/${roomId}`);
-  socket.onopen = () => send({ type: 'hello', initData: tg.initData, opts: createOpts });
+  socket.onopen = () => {
+    send({ type: 'hello', initData: tg.initData, opts: createOpts });
+    if (document.hidden) send({ type: 'away', on: true });
+  };
   socket.onclose = () => {
     if (!state) showMessage('Подключение…');
     $('status').textContent = 'Переподключение…';
@@ -69,6 +73,7 @@ function connect() {
   };
   socket.onmessage = (e) => {
     const msg = JSON.parse(e.data);
+    if (msg.type === 'error' && msg.needSub) return onNeedSub(msg.needSub);
     if (msg.type === 'error') return onError(msg.message);
     if (msg.type === 'chatlog') return loadChat(msg.messages);
     if (msg.type === 'chat') return onChat(msg.msg);
@@ -85,6 +90,8 @@ function connect() {
     readyAt = Date.now() + (msg.readyLeft || 0);
     screenEl.classList.remove('show');
     screenEl.dataset.view = '';
+    screenEl.dataset.tab = '';
+    $('nav').hidden = true;
     mountChat($('chatSheet').querySelector('.mount'));
     syncOrder();
     render();
@@ -341,13 +348,33 @@ function showPeek(seat, cards, ms) {
 const screenEl = $('screen');
 const SCREEN_HEAD = '<h1>Durak Master<small>Дурак онлайн с друзьями</small></h1>';
 
-function setScreen(html) {
+// Нижняя панель вкладок на главных экранах: Играть, Чат, Кошелёк, Профиль.
+const NAV_ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const NAV = [
+  ['home', 'Играть', NAV_ICON('<rect x="3.5" y="6.5" width="11" height="15" rx="2.2"/><path d="M8.5 3.5h10a2 2 0 0 1 2 2V18"/><path d="M9 11.5l-1.6 2.2L9 16l1.6-2.3z" fill="currentColor"/>'), () => showMenu()],
+  ['hall', 'Чат', NAV_ICON('<path d="M4 5.5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-5 4v-4H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"/><path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="3"/>'), () => showHall()],
+  ['wallet', 'Кошелёк', NAV_ICON('<path d="M5 7V6a2 2 0 0 1 2-2h10v3"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="16.5" cy="13.5" r="1.4" fill="currentColor"/>'), () => showWallet()],
+  ['me', 'Профиль', NAV_ICON('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.4-4 4.4-6 8-6s6.6 2 8 6"/>'), () => showProfile()],
+];
+
+function setScreen(html, tab = '') {
   screenEl.classList.add('show');
+  screenEl.classList.toggle('withnav', !!tab);
   screenEl.dataset.view = '';
+  screenEl.dataset.tab = tab;
   screenEl.innerHTML = html;
+  $('nav').hidden = !tab;
+  if (tab) {
+    $('nav').innerHTML = NAV.map(([k, t, icon]) => `<button data-nav="${k}" class="${k === tab ? 'on' : ''}">${icon}<span>${t}</span>${k === 'hall' ? '<b class="badge" id="hallUnread" hidden></b>' : ''}</button>`).join('');
+    $('nav').querySelectorAll('[data-nav]').forEach((b) => { b.onclick = () => { tg.HapticFeedback?.selectionChanged(); NAV.find((n) => n[0] === b.dataset.nav)[3](); }; });
+    window.paintHallUnread?.();
+    window.hallBackground?.();
+  }
+  screenEl.scrollTop = 0;
 }
 
 function showMessage(text, withMenu = false) {
+  $('nav').hidden = true;
   const wallet2 = withMenu && /средств|18 лет/.test(text);
   setScreen(`<div class="head"><h2>Durak Master</h2></div><div class="panel"><p class="note center">${esc(text)}</p></div>${wallet2 ? '<button class="big" id="toWallet">Кошелёк</button>' : ''}${withMenu ? `<button class="big ${wallet2 ? 'ghost' : ''}" id="toMenu">В меню</button>` : ''}`);
   if (withMenu) $('toMenu').onclick = () => { roomId = null; showMenu(); };
@@ -362,6 +389,11 @@ const ICON = {
   wallet: IC('<path d="M5 7V6a2 2 0 0 1 2-2h10v3"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><circle cx="16.5" cy="13.5" r="1.4" fill="currentColor"/>'),
   stats: IC('<path d="M6 20v-7M12 20V5M18 20v-10"/>'),
   admin: IC('<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/>'),
+  bolt: IC('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/>'),
+  table: IC('<rect x="3" y="6" width="18" height="12" rx="6"/><path d="M8 12h8"/>'),
+  news: IC('<path d="M4 10v4a1 1 0 0 0 1 1h2l5 4V5L7 9H5a1 1 0 0 0-1 1Z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/>'),
+  history: IC('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>'),
+  chevron: IC('<path d="m9 6 6 6-6 6"/>'),
 };
 
 // Логотип: веер из трёх карт.
@@ -371,29 +403,114 @@ const LOGO = `<svg class="logo" viewBox="0 0 170 108" aria-hidden="true">
   <g><rect x="59" y="2" width="52" height="76" rx="8" fill="#fffdf6" stroke="#1d2440" stroke-width="3"/><text x="66" y="26" font-family="Georgia,serif" font-weight="700" font-size="21" fill="#17181c">A</text><text x="67" y="46" font-size="17" fill="#17181c">♠</text><text x="85" y="64" font-size="34" fill="#17181c" text-anchor="middle">♠</text></g>
 </svg>`;
 
+const myName = () => me.first_name || 'Игрок';
+const channelsOf = () => wallet?.cfg?.subscribe?.channels?.filter((c) => c.url) || [];
+
+// Главная: кто вы и баланс, быстрая игра, поиск и создание стола, открытые столы, канал новостей.
 function showMenu() {
   clearInterval(findTimer);
-  const name = me.first_name || 'Игрок';
-  setScreen(`<div class="topbar"><div class="who">${photoOf({ name, photo: me.photo_url })}<div><b>${esc(name)}</b><span>Бесплатные и платные столы</span></div></div>
-      <button class="balchip" id="bal" aria-label="Баланс"><i></i><span data-balance>— $</span></button></div>
-    <div class="hero">${LOGO}<h1>Durak Master<small>Дурак онлайн</small></h1></div>
-    <button class="big cta" id="find">${ICON.find}<span>Найти игру</span></button><button class="big cta ghost" id="create">${ICON.plus}<span>Создать игру</span></button>
-    <div class="tiles" id="tiles"><button class="tile" id="wal">${ICON.wallet}<span>Кошелёк</span></button><button class="tile" id="stats">${ICON.stats}<span>Моя статистика</span></button></div><div class="err"></div>`);
+  if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
+  const name = myName();
+  setScreen(`<div class="topbar"><button class="who" id="toMe">${photoOf({ name, photo: me.photo_url })}<div><b>${esc(name)}</b><span id="whoSub">Добро пожаловать за стол</span></div></button>
+      <div class="tb-r"><button class="iconbtn" id="adm" hidden aria-label="Админка">${ICON.admin}</button><button class="balchip" id="bal" aria-label="Баланс"><i></i><span data-balance>${wallet ? `${money(wallet.balance)} $` : '— $'}</span></button></div></div>
+    <div class="hero">${LOGO}<h1>Durak Master<small>Подкидной и переводной дурак онлайн</small></h1></div>
+    <button class="big cta quick" id="quick">${ICON.bolt}<span><b>Быстрая игра</b><em>Подберём стол за секунды</em></span></button>
+    <div class="duo"><button class="card2" id="find">${ICON.find}<b>Найти стол</b><em id="openCount">Открытые столы</em></button><button class="card2" id="create">${ICON.plus}<b>Создать стол</b><em>Свои правила и ставка</em></button></div>
+    <div class="panel" id="preview" hidden><div class="ph3"><h3>Сейчас ждут игроков</h3><button class="link" id="allTables">Все ${ICON.chevron}</button></div><div id="previewList"></div></div>
+    <div id="news"></div><div class="err"></div>`, 'home');
   $('find').onclick = showFind;
   $('create').onclick = showSettings;
-  $('bal').onclick = $('wal').onclick = () => showWallet();
-  $('stats').onclick = async () => {
-    if (!wallet) await loadWallet();
-    if (!wallet) return void (document.querySelector('#screen .err').textContent = 'Статистика пока недоступна');
-    const st = wallet.stats;
-    showProfileCard({ name, photo: me.photo_url, games: st.games, wins: st.wins, losses: st.losses, draws: st.draws, best: st.best, winRate: st.games ? Math.round((st.wins / st.games) * 100) : 0, since: null });
+  $('quick').onclick = quickGame;
+  $('allTables').onclick = showFind;
+  $('toMe').onclick = showProfile;
+  $('bal').onclick = () => showWallet();
+  $('adm').onclick = () => showAdmin();
+  const paintNews = () => {
+    const ch = channelsOf()[0];
+    if (!ch || !$('news')) return;
+    $('news').innerHTML = `<button class="newscard" id="chan">${ICON.news}<span><b>${esc(ch.title || 'Наш канал')}</b><em>Новости, турниры и бонусы</em></span>${ICON.chevron}</button>`;
+    $('chan').onclick = () => tg.openTelegramLink(ch.url);
   };
   loadWallet().then(() => {
-    if (wallet?.admin && $('tiles') && !$('adm')) {
-      $('tiles').insertAdjacentHTML('beforeend', `<button class="tile" id="adm">${ICON.admin}<span>Админка</span></button>`);
-      $('adm').onclick = () => showAdmin();
-    }
+    if (screenEl.dataset.tab !== 'home') return;
+    if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
+    if (wallet?.admin && $('adm')) $('adm').hidden = false;
+    if (wallet?.stats && $('whoSub')) $('whoSub').textContent = wallet.stats.games ? `Партий: ${wallet.stats.games} · побед: ${wallet.stats.wins}` : 'Первая партия впереди';
+    paintNews();
   });
+  paintNews();
+  // живой список столов: сколько открыто и первые три
+  fetchTables().then((list) => {
+    if (screenEl.dataset.tab !== 'home') return;
+    $('openCount').textContent = list.length ? `Открыто: ${list.length}` : 'Пока пусто — создайте свой';
+    if (!list.length) return;
+    $('preview').hidden = false;
+    $('previewList').innerHTML = list.slice(0, 3).map(tableRow).join('');
+    $('previewList').querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => joinTable(b.dataset.join, Number(b.dataset.stake)); });
+  }).catch(() => {});
+}
+
+// Быстрая игра: первый открытый стол под выбранный фильтр; если нет — свой открытый стол на двоих (бесплатный).
+async function quickGame() {
+  clearInterval(findTimer);
+  try {
+    const first = (await fetchTables()).find(passes);
+    if (first) return joinTable(first.id, first.opts.stake || 0);
+  } catch { /* список недоступен — создадим свой стол */ }
+  create({ seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 });
+}
+
+// Профиль: своя статистика, история, канал, админка.
+async function showProfile() {
+  const name = myName();
+  const draw = () => {
+    const st = wallet?.stats || { games: 0, wins: 0, losses: 0, draws: 0, best: 0, turnover: 0 };
+    const rate = st.games ? Math.round((st.wins / st.games) * 100) : 0;
+    const ch = channelsOf()[0];
+    setScreen(`<div class="head"><h2>Профиль</h2></div>
+      <div class="panel profile"><div class="bigpic">${photoOf({ name, photo: me.photo_url })}</div><h2>${esc(name)}</h2>${me.username ? `<div class="muted">@${esc(me.username)}</div>` : ''}
+        <div class="stats3"><div><b>${st.games}</b><span>партий</span></div><div><b>${st.wins}</b><span>побед</span></div><div><b>${rate}%</b><span>доля побед</span></div></div>
+        <div class="kv"><span>Был дураком</span><b>${st.losses}</b><span>Ничьих</span><b>${st.draws}</b><span>Лучший выигрыш</span><b>${st.best ? `+${money(st.best)} $` : '—'}</b><span>Оборот ставок</span><b>${money(st.turnover || 0)} $</b></div></div>
+      <div class="panel menu">
+        <button class="row" id="pHist">${ICON.history}<span>История операций</span>${ICON.chevron}</button>
+        ${ch ? `<button class="row" id="pChan">${ICON.news}<span>${esc(ch.title || 'Наш канал')}</span>${ICON.chevron}</button>` : ''}
+        ${wallet?.admin ? `<button class="row" id="pAdm">${ICON.admin}<span>Админка</span>${ICON.chevron}</button>` : ''}
+      </div><div class="err"></div>`, 'me');
+    $('pHist').onclick = () => showWallet();
+    if ($('pChan')) $('pChan').onclick = () => tg.openTelegramLink(ch.url);
+    if ($('pAdm')) $('pAdm').onclick = () => showAdmin();
+  };
+  draw();
+  if (await loadWallet()) { if (screenEl.dataset.tab === 'me') draw(); } else document.querySelector('#screen .err').textContent = 'Статистика пока недоступна';
+}
+
+// Обязательная подписка: пока игрок не подписан, дальше этого экрана не пускаем.
+function showSubGate(channels, next) {
+  clearInterval(findTimer);
+  setScreen(`<div class="hero">${LOGO}</div><div class="head"><h2>Подпишитесь на канал</h2><p class="muted">Играть можно после подписки на наш канал: там новости, турниры и бонусы.</p></div>
+    <div class="panel">${channels.map((c, i) => `<button class="row chanrow" data-ch="${i}">${ICON.news}<span><b>${esc(c.title || c.chat)}</b><em>${esc(c.chat)}</em></span><i class="go">Открыть</i></button>`).join('')}</div>
+    <button class="big" id="subDone">Я подписался</button><div class="err"></div>`);
+  screenEl.querySelectorAll('[data-ch]').forEach((b) => {
+    const c = channels[Number(b.dataset.ch)];
+    b.onclick = () => (c.url ? tg.openTelegramLink(c.url) : null);
+  });
+  $('subDone').onclick = async () => {
+    $('subDone').disabled = true;
+    try {
+      const r = await api('subcheck', {});
+      if (r.needSub.length) {
+        document.querySelector('#screen .err').textContent = 'Подписка пока не видна. Подпишитесь и нажмите ещё раз.';
+        tg.HapticFeedback?.notificationOccurred('error');
+      } else {
+        if (wallet) wallet.needSub = [];
+        tg.HapticFeedback?.notificationOccurred('success');
+        return next();
+      }
+    } catch (e) {
+      document.querySelector('#screen .err').textContent = e.message;
+    }
+    $('subDone').disabled = false;
+  };
 }
 
 // Карточка игрока: статистика (свои данные из меню и данные соперника за столом).
@@ -404,7 +521,7 @@ function showProfileCard(p) {
   wrap.className = 'modal';
   const since = p.since ? new Date(p.since).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }) : '';
   wrap.innerHTML = `<div class="card"><button class="x" aria-label="Закрыть">×</button><div class="bigpic">${photoOf(p)}</div><h2>${esc(p.name || 'Игрок')}</h2>${since ? `<div class="muted">в игре с ${since}</div>` : ''}
-    <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>побед</span></div></div>
+    <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>доля побед</span></div></div>
     <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b></div></div>`;
   document.body.append(wrap);
   wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('.x')) wrap.remove(); };
@@ -558,15 +675,7 @@ async function showFind() {
   $('back').onclick = () => { clearInterval(findTimer); showMenu(); };
   $('create').onclick = () => { clearInterval(findTimer); showSettings(); };
   document.querySelectorAll('[data-f]').forEach((b) => { b.onclick = () => { findFilter = b.dataset.f; showFind(); }; });
-  // быстрая игра: первый подходящий стол по выбранному фильтру; если нет — свой открытый стол на двоих (бесплатный)
-  $('quick').onclick = async () => {
-    clearInterval(findTimer);
-    try {
-      const first = (await fetchTables()).find(passes);
-      if (first) return joinTable(first.id, first.opts.stake || 0);
-    } catch { /* список недоступен — создадим свой стол */ }
-    create({ seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 });
-  };
+  $('quick').onclick = quickGame;
   const load = async () => {
     if (screenEl.dataset.view !== 'find') return clearInterval(findTimer);
     let html;
@@ -595,6 +704,25 @@ function lobbyState(msg) {
 function invite() {
   const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
   tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
+}
+
+// За стол не пустили без подписки: показываем каналы, после подписки пробуем снова.
+function onNeedSub(channels) {
+  const id = roomId;
+  const opts = createOpts;
+  clearTimeout(reconnect);
+  if (socket) {
+    socket.onclose = null;
+    socket.close();
+  }
+  resetLocal();
+  showSubGate(channels, () => {
+    if (!id) return showMenu();
+    roomId = id;
+    createOpts = opts;
+    showMessage('Подключаемся…');
+    connect();
+  });
 }
 
 // Нас выкинули из-за стола (не успел сходить, отключился, не подтвердил новую партию): сообщаем и уходим в меню.
@@ -1014,6 +1142,11 @@ function render() {
 }
 
 addEventListener('resize', () => state && !chatOpen && draw());
+// Свернул игру — сервер знает, что звать его надо сообщением от бота.
+const setAway = (on) => send({ type: 'away', on });
+document.addEventListener('visibilitychange', () => setAway(document.hidden));
+tg.onEvent?.('deactivated', () => setAway(true));
+tg.onEvent?.('activated', () => setAway(false));
 if (roomId) {
   showMessage('Подключение…');
   connect();

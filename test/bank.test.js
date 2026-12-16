@@ -103,7 +103,9 @@ test('бесплатная партия: только статистика, де
   assert.deepEqual([bal(bank, 1).games, bal(bank, 1).wins, bal(bank, 2).losses, bal(bank, 1).turnover], [1, 1, 1, 0]);
   const p = await rpc('profile', { id: 1 });
   assert.deepEqual([p.games, p.wins, p.winRate, p.name], [1, 1, 100, 'u1']);
-  assert.deepEqual(await rpc('profile', { id: 999 }), { name: '', photo: '', games: 0, wins: 0, losses: 0, draws: 0, winRate: 0, best: 0, since: (await rpc('profile', { id: 999 })).since });
+  const { since, ...nobody } = await rpc('profile', { id: 999 }); // время «с какого числа» берётся текущее, сравниваем без него
+  assert.ok(Math.abs(since - Date.now()) < 5000);
+  assert.deepEqual(nobody, { name: '', photo: '', games: 0, wins: 0, losses: 0, draws: 0, winRate: 0, best: 0 });
 });
 
 test('пополнение: счёт, подтверждение через API кошелька, комиссия сервиса, без двойного зачисления', async () => {

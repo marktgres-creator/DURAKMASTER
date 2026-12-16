@@ -31,11 +31,22 @@ export async function handleUpdate(request, env) {
     const url = new URL(env.APP_URL);
     if (match[1] && ROOM.test(match[1])) url.searchParams.set('room', match[1]);
     const name = msg.from?.first_name ? `Привет, ${msg.from.first_name}! ` : 'Привет! ';
+    const keyboard = [[{ text: 'Играть в дурака', web_app: { url: url.toString() } }]];
+    let channels = [];
+    if (env.BANK) { // кнопки обязательных каналов: подписка нужна, чтобы играть
+      try {
+        const cfg = await (await env.BANK.get(env.BANK.idFromName('main')).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'pubCfg' }) })).json();
+        if (cfg.subscribe?.required) channels = cfg.subscribe.channels.filter((c) => c.url);
+      } catch {
+        // без кнопок каналов
+      }
+    }
+    for (const c of channels) keyboard.push([{ text: `📢 ${c.title || 'Наш канал'}`, url: c.url }]);
     try {
       await call(env, 'sendMessage', {
         chat_id: msg.chat.id,
-        text: `${name}Это Дурак онлайн: ищите соперников или зовите друзей за свой стол. Бесплатно, без ставок.\n\nНажмите кнопку, чтобы начать.`,
-        reply_markup: { inline_keyboard: [[{ text: 'Играть в дурака', web_app: { url: url.toString() } }]] },
+        text: `${name}Это Дурак онлайн: ищите соперников или зовите друзей за свой стол — бесплатно или на ставки.${channels.length ? '\n\nЧтобы играть, подпишитесь на наш канал с новостями.' : ''}\n\nНажмите кнопку, чтобы начать.`,
+        reply_markup: { inline_keyboard: keyboard },
       });
     } catch {
       // Telegram повторяет доставку при ошибке, а отвечать на /start дважды не нужно

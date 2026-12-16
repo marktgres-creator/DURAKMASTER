@@ -5,6 +5,17 @@ import { Room, REACTIONS } from '../server/src/room.js';
 import { DatabaseSync } from 'node:sqlite';
 import { Matchmaker } from '../server/src/match.js';
 import { Bank } from '../server/src/bank.js';
+import { setTgFetch, clearTgCache } from '../server/src/tg.js';
+
+// Поддельный Telegram: все подписаны, сообщения записываются. Отдельные тесты меняют ответы через tgState.
+const tgState = { sent: [], member: () => 'member' };
+setTgFetch(async (url, init) => {
+  const body = JSON.parse(init.body);
+  const method = url.split('/').pop();
+  if (method === 'getChatMember') return Response.json({ ok: true, result: { status: tgState.member(body.user_id, body.chat_id) } });
+  if (method === 'sendMessage') tgState.sent.push(body);
+  return Response.json({ ok: true, result: {} });
+});
 
 const TOKEN = '123:test';
 function sign(id) {
@@ -38,7 +49,7 @@ function harness(withBank = false) {
     },
   };
   const calls = [];
-  const env = { BOT_TOKEN: TOKEN, MATCH: { idFromName: () => 'main', get: () => ({ fetch: async (url, init) => calls.push([new URL(url).pathname, JSON.parse(init.body)]) }) } };
+  const env = { BOT_TOKEN: TOKEN, APP_URL: 'https://app.example/', ADMIN_ID: '999', MATCH: { idFromName: () => 'main', get: () => ({ fetch: async (url, init) => calls.push([new URL(url).pathname, JSON.parse(init.body)]) }) } };
   const bank = withBank ? makeBank() : null;
   if (bank) env.BANK = { idFromName: () => 'main', get: () => ({ fetch: (url, init) => bank.fetch(new Request(url, init)) }) };
   const room = new Room(ctx, env);
@@ -606,4 +617,57 @@ test('если банк временно недоступен, итог парт
   await due(h, (r) => { r.retryAt = Date.now() - 1; });
   assert.deepEqual(h.money(1), { balance: $$(5.9), held: 0 });
   assert.equal(h.last(a, 'state').money.rake, $$(0.1));
+});
+
+
+// ---------- подписка на канал и уведомления от бота ----------
+test('обязательная подписка: без неё за стол не пустят, с ней — пускают; владельца не проверяем', async () => {
+  const h = harness(true);
+  clearTgCache();
+  tgState.member = (id) => (id === 2 ? 'left' : 'member');
+  try {
+    const a = await h.join(1, { seats: 2 });
+    const b = await h.join(2);
+    const err = h.last(b, 'error');
+    assert.equal(err.message, 'Чтобы играть, подпишитесь на наш канал');
+    assert.deepEqual(err.needSub.map((c) => c.chat), ['@DurakNMaster_INFO']);
+    assert.equal(h.last(a, 'lobby').players.length, 1, 'неподписанный не сел за стол');
+    tgState.member = (id) => (id === 999 ? 'left' : 'member');
+    await h.bank.rpc({ op: 'a.settings', admin: true, patch: { subscribe: { required: true, channels: [{ chat: '@other_chan', url: 'https://t.me/other_chan', title: 'x' }] } } });
+    const boss = await h.join(999);
+    assert.equal(h.last(boss, 'state').players.length, 2, 'владелец вошёл без проверки, игра началась');
+  } finally {
+    tgState.member = () => 'member';
+    clearTgCache();
+  }
+});
+
+test('уведомления: бот пишет только тем, кто не смотрит в игру; владелец может выключить', async () => {
+  const h = harness(true);
+  tgState.sent.length = 0;
+  const a = await h.join(1, { seats: 3 });
+  await h.say(a, { type: 'away', on: true }); // создатель свернул приложение
+  const b = await h.join(2);
+  await h.room.sent;
+  assert.equal(tgState.sent.length, 1);
+  assert.equal(tgState.sent[0].chat_id, 1);
+  assert.match(tgState.sent[0].text, /u2 сел за ваш стол — 2 из 3/);
+  assert.equal(tgState.sent[0].reply_markup.inline_keyboard[0][0].web_app.url, 'https://app.example/?room=room12345');
+  tgState.sent.length = 0;
+  await h.say(b, { type: 'away', on: true });
+  await h.say(a, { type: 'away', on: false }); // создатель вернулся
+  await h.join(3);
+  await h.room.sent;
+  assert.deepEqual(tgState.sent.map((m) => m.chat_id), [2], 'о старте узнал только тот, кто свернул игру');
+  assert.match(tgState.sent[0].text, /^🃏 Игра началась! Подкидной, 36 карт, игроков: 3/);
+
+  tgState.sent.length = 0;
+  await h.bank.rpc({ op: 'a.settings', admin: true, patch: { notify: { join: false, start: false, again: false } } });
+  const t = harness(true);
+  await t.bank.rpc({ op: 'a.settings', admin: true, patch: { notify: { join: false, start: false, again: false } } });
+  const x = await t.join(1, { seats: 2 });
+  await t.say(x, { type: 'away', on: true });
+  await t.join(2);
+  await t.room.sent;
+  assert.equal(tgState.sent.length, 0, 'выключено в админке — бот молчит');
 });

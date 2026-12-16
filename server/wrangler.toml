@@ -19,6 +19,10 @@ class_name = "Matchmaker"
 name = "BANK"
 class_name = "Bank"
 
+[[durable_objects.bindings]]
+name = "HALL" # общий чат вне столов
+class_name = "Hall"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
@@ -30,3 +34,7 @@ new_sqlite_classes = ["Matchmaker"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["Bank"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["Hall"]

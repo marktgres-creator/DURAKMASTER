@@ -34,7 +34,19 @@ export const DEFAULTS = {
   },
   turnoverRatio: 0, // вывод разрешён после оборота ≥ N × сумма пополнений (0 — не требовать)
   maintenance: false, // true — платные столы временно закрыты
+  // Обязательная подписка: без неё игра и общий чат не открываются. Бот должен быть админом каждого канала.
+  subscribe: { required: true, channels: [{ chat: '@DurakNMaster_INFO', url: 'https://t.me/DurakNMaster_INFO', title: 'Durak Master · новости' }] },
+  // Сообщения от бота игрокам, которые сейчас не смотрят в игру: кто-то сел за стол, партия началась, новая партия вот-вот начнётся.
+  notify: { join: true, start: true, again: true },
 };
+
+export function validSubscribe(s) {
+  if (!s || typeof s.required !== 'boolean' || !Array.isArray(s.channels) || s.channels.length > 10) return false;
+  return s.channels.every((c) => c && (/^@[A-Za-z][A-Za-z0-9_]{3,31}$/.test(c.chat) || /^-100\d{5,20}$/.test(c.chat))
+    && (c.url === '' || /^https:\/\/t\.me\/[A-Za-z0-9_+/-]{2,64}$/.test(c.url)) && typeof c.title === 'string' && c.title.length <= 64);
+}
+
+export const validNotify = (n) => !!n && ['join', 'start', 'again'].every((k) => typeof n[k] === 'boolean');
 
 // Комиссия сервиса округляется вверх до цента.
 export const calcFee = (amount, { feePct = 0, feeFixed = 0 }) => Math.ceil(((amount * feePct) / 100 + feeFixed) / CENT - 1e-9) * CENT;

@@ -1,7 +1,8 @@
 // Банк: единственный Durable Object с балансами игроков. Все операции с деньгами идут через него и выполняются
 // атомарно (одна транзакция SQLite, без await внутри), поэтому баланс не уйдёт в минус и деньги не задвоятся.
-import { DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts } from './money.js';
-import { makeProviders, signatureOk, ProviderError, secretNames } from './pay.js';
+import { DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts, validSubscribe, validNotify } from './money.js';
+import { sendMessage, appButton } from './tg.js';
+import { makeProviders, ProviderError, secretNames } from './pay.js';
 
 class Fail extends Error {
   constructor(message, code) {
@@ -33,6 +34,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS boosts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ref TEXT NOT NULL, user INTEGER NOT NULL, kind TEXT NOT NULL, price INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS boosts_user ON boosts (user, ts)`,
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS topups (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, provider TEXT NOT NULL, ext_id TEXT NOT NULL, amount INTEGER NOT NULL, status TEXT NOT NULL, url TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS plog (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, provider TEXT NOT NULL, op TEXT NOT NULL, ok INTEGER NOT NULL, info TEXT NOT NULL DEFAULT '')`,
 ];
 
@@ -148,6 +150,8 @@ export class Bank {
       case 'history': return this.history(b.user);
       case 'webhook': return this.webhook(b);
       case 'mockPay': return this.mockPay(b);
+      case 'pubCfg': { const c = this.cfg(); return { subscribe: c.subscribe, notify: c.notify }; }
+      case 'gate': return this.gate(b.user);
       case 'a.summary': return this.summary();
       case 'a.users': return this.users(b);
       case 'a.user': return this.userDetail(b.id);
@@ -158,6 +162,13 @@ export class Bank {
       case 'a.probe': return this.probe(b.provider);
       case 'a.plog': return { log: this.all('SELECT ts, provider, op, ok, info FROM plog ORDER BY id DESC LIMIT 60') };
       case 'a.credit': return this.manualCredit(b.id);
+      case 'a.adjust': return this.adjust(b);
+      case 'a.topup': return this.topup(b);
+      case 'a.topups': return this.topups();
+      case 'a.topupCheck': return this.topupCheck(b.id);
+      case 'a.broadcast': return this.broadcast(b);
+      case 'a.broadcastStatus': return { job: this.job() };
+      case 'a.broadcastCancel': return this.broadcastCancel();
       default: return fail('Неизвестная операция');
     }
   }
@@ -167,6 +178,7 @@ export class Bank {
       minStake: cfg.minStake, maxStake: cfg.maxStake, payouts: cfg.payouts, maintenance: !!cfg.maintenance,
       deposit: cfg.deposit, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
       providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled },
+      subscribe: cfg.subscribe,
     };
   }
 
@@ -179,6 +191,12 @@ export class Bank {
       cfg: this.publicCfg(),
       pending: this.all("SELECT id, provider, amount, fee, url, ts FROM deposits WHERE user = ? AND status = 'pending' ORDER BY ts DESC LIMIT 5", user.id),
     };
+  }
+
+  // Вход в общий чат: заблокированным нельзя; заодно отдаём настройки подписки.
+  gate(user) {
+    const u = this.touch(user);
+    return { banned: !!u.banned, subscribe: this.cfg().subscribe };
   }
 
   adult(user) {
@@ -341,7 +359,7 @@ export class Bank {
     if (fee >= amount) fail('Слишком маленькая сумма');
     const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса Durak Master' });
     this.run('INSERT INTO deposits (id, ts, user, provider, ext_id, amount, fee, status, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, inv.extId, amount, fee, 'pending', inv.url || '');
-    this.ctx.storage.setAlarm?.(Date.now() + 20_000);
+    await this.wake(Date.now() + 20_000);
     return { id, url: inv.url, amount, fee, credit: amount - fee };
   }
 
@@ -375,10 +393,10 @@ export class Bank {
     return { status: this.one('SELECT status FROM deposits WHERE id = ?', id).status, balance: this.one('SELECT balance FROM users WHERE id = ?', user.id).balance };
   }
 
-  async webhook({ provider, raw, sig }) {
+  async webhook({ provider, raw, sig, ts }) {
     const p = this.pay[provider];
     if (!p) return { ok: true };
-    const signed = await signatureOk(p.token, raw, sig);
+    const signed = await p.verify(raw, sig, ts).catch(() => false);
     this.plog(provider, 'webhook', signed, signed ? 'подпись верна' : 'подпись не сошлась, статус проверим через API');
     let json;
     try {
@@ -387,6 +405,11 @@ export class Bank {
       return { ok: true };
     }
     for (const ref of p.webhookRefs(json)) {
+      const t = this.one("SELECT id FROM topups WHERE provider = ? AND status = 'pending' AND (ext_id = ? OR id = ?)", provider, ref, ref);
+      if (t) {
+        await this.topupCheck(t.id).catch((e) => this.plog(provider, 'topup', false, e.message));
+        break;
+      }
       const d = this.one("SELECT * FROM deposits WHERE provider = ? AND status = 'pending' AND (ext_id = ? OR id = ?)", provider, ref, ref);
       if (d) {
         try {
@@ -400,22 +423,151 @@ export class Bank {
     return { ok: true };
   }
 
-  // Будильник: пока есть неподтверждённые пополнения, раз в минуту спрашиваем кошельки (на случай потерянного webhook).
+  // У Durable Object один будильник: ставим его на ближайшее из дел (проверка пополнений, следующая пачка рассылки).
+  async wake(at) {
+    const cur = await this.ctx.storage.getAlarm?.();
+    if (!cur || at < cur) await this.ctx.storage.setAlarm?.(at);
+  }
+
+  // Будильник: пока есть неподтверждённые пополнения, раз в минуту спрашиваем кошельки (на случай потерянного webhook);
+  // пока идёт рассылка, отправляем её пачками.
   async alarm() {
     const now = Date.now();
-    this.run("UPDATE deposits SET status = 'expired' WHERE status = 'pending' AND ts < ?", now - 2 * 3600_000);
-    for (const d of this.all("SELECT * FROM deposits WHERE status = 'pending' ORDER BY ts LIMIT 20")) {
-      try {
-        await this.confirmDeposit(d);
-      } catch (e) {
-        this.plog(d.provider, 'poll', false, e.message);
+    let next = null;
+    const later = (t) => { next = next ? Math.min(next, t) : t; };
+    const job = this.job();
+    if (job?.status === 'running') {
+      if (now >= (job.wait || 0) - 50) await this.broadcastStep();
+      const j = this.job();
+      if (j?.status === 'running') later(Math.max(Date.now() + 1100, j.wait || 0));
+    }
+    if (now - (this.lastPoll || 0) >= 15_000) {
+      this.lastPoll = now;
+      this.run("UPDATE deposits SET status = 'expired' WHERE status = 'pending' AND ts < ?", now - 2 * 3600_000);
+      for (const d of this.all("SELECT * FROM deposits WHERE status = 'pending' ORDER BY ts LIMIT 20")) {
+        try {
+          await this.confirmDeposit(d);
+        } catch (e) {
+          this.plog(d.provider, 'poll', false, e.message);
+        }
       }
     }
-    if (this.one("SELECT 1 AS x FROM deposits WHERE status = 'pending'")) await this.ctx.storage.setAlarm?.(Date.now() + 60_000);
+    if (this.one("SELECT 1 AS x FROM deposits WHERE status = 'pending'")) later(now + 60_000);
+    if (next) await this.ctx.storage.setAlarm?.(next);
   }
 
   manualCredit(id) {
     return { credited: this.creditDeposit(id) };
+  }
+
+  // ---- ручная правка баланса игрока владельцем: списать (в том числе весь баланс) или начислить ----
+  adjust({ id, amount, dir, note = '', all = false }) {
+    if (!['debit', 'credit'].includes(dir)) fail('Неизвестное действие');
+    const why = String(note || '').slice(0, 120);
+    return this.tx(() => {
+      const u = this.one('SELECT * FROM users WHERE id = ?', id);
+      if (!u) fail('Игрок не найден');
+      const sum = dir === 'debit' && all ? u.balance : Number(amount);
+      if (!Number.isInteger(sum) || sum <= 0) fail(dir === 'debit' && all ? 'Баланс игрока пуст' : 'Укажите сумму больше нуля');
+      if (dir === 'debit' && sum > u.balance) fail(`На балансе игрока только ${fmt(u.balance)} $ (ещё ${fmt(u.held)} $ в ставках — их снять нельзя, пока идёт партия)`);
+      if (dir === 'credit' && sum > 100_000 * MICRO) fail('Слишком большая сумма');
+      this.run('UPDATE users SET balance = balance + ? WHERE id = ?', dir === 'debit' ? -sum : sum, id);
+      this.logTx(id, dir === 'debit' ? 'admin_debit' : 'admin_credit', dir === 'debit' ? -sum : sum, why);
+      return { ok: true, amount: sum, balance: this.one('SELECT balance FROM users WHERE id = ?', id).balance };
+    });
+  }
+
+  // ---- касса: владелец пополняет баланс приложения в кошельке (из него идут выплаты игрокам) ----
+  async topup({ provider, amount }) {
+    const p = this.pay[provider];
+    if (!p) fail('Этот кошелёк не подключён');
+    if (!Number.isInteger(amount) || amount < 10_000 || amount > 1_000_000 * MICRO) fail('Сумма от 0.01 $');
+    const id = `t${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
+    const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса приложения Durak Master' });
+    this.run('INSERT INTO topups (id, ts, provider, ext_id, amount, status, url) VALUES (?, ?, ?, ?, ?, ?, ?)', id, Date.now(), provider, inv.extId, amount, 'pending', inv.url || '');
+    this.walletCache = null;
+    return { id, url: inv.url, amount };
+  }
+
+  async topupCheck(id) {
+    const t = this.one('SELECT * FROM topups WHERE id = ?', id);
+    if (!t) fail('Пополнение не найдено');
+    if (t.status === 'pending' && this.pay[t.provider]) {
+      const st = await this.pay[t.provider].invoiceStatus(t.ext_id);
+      if (st !== 'active') {
+        this.run("UPDATE topups SET status = ? WHERE id = ? AND status = 'pending'", st, id);
+        this.walletCache = null;
+      }
+    }
+    return { status: this.one('SELECT status FROM topups WHERE id = ?', id).status };
+  }
+
+  async topups() {
+    // счета старше двух часов истекли у кошелька; свежие неоплаченные проверяем при открытии кассы
+    this.run("UPDATE topups SET status = 'expired' WHERE status = 'pending' AND ts < ?", Date.now() - 2 * 3600_000);
+    for (const t of this.all("SELECT id FROM topups WHERE status = 'pending' ORDER BY ts DESC LIMIT 5")) await this.topupCheck(t.id).catch(() => {});
+    return {
+      items: this.all('SELECT id, ts, provider, amount, status, url FROM topups ORDER BY ts DESC LIMIT 20'),
+      wallets: await this.walletBalances(),
+      liabilities: this.one('SELECT COALESCE(SUM(balance), 0) AS balance, COALESCE(SUM(held), 0) AS held FROM users'),
+    };
+  }
+
+  // ---- рассылка от бота всем игрокам: пачками по 25 в секунду (лимит Telegram — около 30 сообщений в секунду) ----
+  job() {
+    try {
+      return JSON.parse(this.setting('bcast') || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  saveJob(j) {
+    this.setSetting('bcast', JSON.stringify(j));
+  }
+
+  async broadcast({ text, button = true, test = false }) {
+    const msg = String(text || '').trim();
+    if (!msg) fail('Напишите текст рассылки');
+    if (msg.length > 3500) fail('Текст длиннее 3500 символов');
+    const extra = button ? { reply_markup: appButton(this.env) } : {};
+    if (test) {
+      const r = await sendMessage(this.env, Number(this.env.ADMIN_ID), msg, extra);
+      if (!r.ok) fail(`Telegram не доставил: ${r.description || 'ошибка'}. Напишите боту /start и попробуйте ещё раз`);
+      return { ok: true, test: true };
+    }
+    if (this.job()?.status === 'running') fail('Предыдущая рассылка ещё идёт');
+    const total = this.one('SELECT COUNT(*) AS c FROM users WHERE banned = 0').c;
+    const job = { id: Date.now(), text: msg, button: !!button, total, sent: 0, failed: 0, cursor: 0, status: 'running', started: Date.now(), wait: 0 };
+    this.saveJob(job);
+    await this.wake(Date.now() + 200);
+    return { job };
+  }
+
+  broadcastCancel() {
+    const j = this.job();
+    if (j?.status === 'running') this.saveJob({ ...j, status: 'cancelled', finished: Date.now() });
+    return { job: this.job() };
+  }
+
+  async broadcastStep() {
+    const j = this.job();
+    if (j?.status !== 'running') return;
+    const batch = this.all('SELECT id FROM users WHERE id > ? AND banned = 0 ORDER BY id LIMIT 25', j.cursor);
+    if (!batch.length) return this.saveJob({ ...j, status: 'done', finished: Date.now() });
+    const extra = j.button ? { reply_markup: appButton(this.env) } : {};
+    const results = await Promise.all(batch.map((u) => sendMessage(this.env, u.id, j.text, extra)));
+    const flood = results.find((r) => r.error_code === 429);
+    const cur = this.job();
+    if (cur?.status !== 'running' || cur.id !== j.id) return; // пока отправляли, рассылку остановили
+    if (flood) { // Telegram попросил подождать: эту пачку повторим целиком (дубли для уже получивших — меньшее зло, чем потерять)
+      const okBefore = results.findIndex((r) => r.error_code === 429);
+      const done = batch.slice(0, okBefore);
+      this.saveJob({ ...cur, sent: cur.sent + done.length, cursor: done.length ? done.at(-1).id : cur.cursor, wait: Date.now() + (flood.parameters?.retry_after || 3) * 1000 });
+      return;
+    }
+    const sent = results.filter((r) => r.ok).length;
+    this.saveJob({ ...cur, sent: cur.sent + sent, failed: cur.failed + results.length - sent, cursor: batch.at(-1).id, wait: 0 });
   }
 
   // ---- вывод ----
@@ -509,7 +661,7 @@ export class Bank {
     for (const [name, p] of Object.entries(this.pay)) {
       if (!p) { data[name] = { connected: false, seen: secretNames(this.env) }; continue; }
       try {
-        data[name] = { connected: true, ok: true, balances: await p.balances() };
+        data[name] = { connected: true, ok: true, balances: await p.balances(), mode: p.mode || undefined };
       } catch (e) {
         data[name] = { connected: true, ok: false, error: String(e.message).slice(0, 160) };
       }
@@ -608,6 +760,8 @@ export class Bank {
     const num = (x, lo = 0) => typeof x === 'number' && Number.isFinite(x) && x >= lo;
     if (!validPayouts(next.payouts)) fail('Таблица выплат неверна: суммы не больше 100%, места не убывают к победителю');
     if (!validBoosts(next.boosts)) fail('Цены бустов неверны: границы банка растут, последняя пустая, цены и шаги не отрицательные');
+    if (!validSubscribe(next.subscribe)) fail('Каналы для подписки: @username или -100…, не больше 10');
+    if (!validNotify(next.notify)) fail('Неверные настройки уведомлений');
     const ok = num(next.minStake, 10_000) && num(next.maxStake, next.minStake) && num(next.turnoverRatio)
       && num(next.deposit.min, 1) && num(next.deposit.max, next.deposit.min) && num(next.deposit.feePct) && next.deposit.feePct < 50 && num(next.deposit.feeFixed)
       && num(next.withdraw.min, 1) && num(next.withdraw.feePct) && next.withdraw.feePct < 50 && num(next.withdraw.feeFixed) && num(next.withdraw.autoLimit) && num(next.withdraw.dailyLimit);

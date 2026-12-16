@@ -1,5 +1,15 @@
 import { newGame, apply, viewFor, timeout, cleanOpts, forfeit, playableCards, finishOrder, actor } from './engine.js';
 import { verifyInitData } from './auth.js';
+import { missingChannels, sendMessage, appButton } from './tg.js';
+import { fmt } from './money.js';
+
+// Ошибка «сначала подпишитесь»: клиент покажет экран с каналами.
+class NeedSub extends Error {
+  constructor(channels) {
+    super('Чтобы играть, подпишитесь на наш канал');
+    this.channels = channels;
+  }
+}
 
 export const TURN_MS = 30000;
 export const READY_MS = 15000; // сколько у игроков на согласие сыграть ещё раз
@@ -182,6 +192,8 @@ export class Room {
     if ((g.timedOut || g.left) && room.players[g.loser]) room.players[g.loser].gone = true;
     room.readyUntil = Date.now() + READY_MS;
     room.ready = [];
+    const stay = room.players.filter((p) => !p.gone).map((p) => p.id);
+    this.notify(room, 'again', stay, `⏳ Партия окончена. Новая начнётся через ${READY_MS / 1000} секунд — нажмите «Играть», иначе вы выбываете из-за стола.`);
     return true; // партия только что закончилась
   }
 
@@ -194,6 +206,43 @@ export class Room {
     room.perks = Object.fromEntries(room.players.map((p) => [p.id, fresh()]));
     room.quote = null; // цены бустов на эту партию запросим у банка при сохранении
     room.snaps = [];
+    const o = room.opts;
+    const desc = `${o.transfer ? 'переводной' : 'подкидной'}, ${o.deckSize} карт, игроков: ${room.players.length}${o.stake ? `, ставка ${fmt(o.stake)} $` : ''}`;
+    this.notify(room, 'start', room.players.map((p) => p.id), `🃏 Игра началась! ${desc[0].toUpperCase()}${desc.slice(1)}.\nНа ход ${TURN_MS / 1000} секунд — возвращайтесь за стол.`);
+  }
+
+  // Смотрит ли игрок сейчас в игру: есть открытое соединение, и приложение не свёрнуто.
+  watching(id) {
+    return this.ctx.getWebSockets().some((ws) => {
+      const a = ws.deserializeAttachment();
+      return a?.id === id && !a.away;
+    });
+  }
+
+  // Сообщение от бота тем, кто сейчас не смотрит в игру. Не ждём ответа Telegram: на ход это не влияет.
+  notify(room, kind, ids, text) {
+    const to = ids.filter((id) => !this.watching(id));
+    if (!to.length || !this.env.BOT_TOKEN || !room.id) return;
+    const job = (async () => {
+      if (this.env.BANK) {
+        const cfg = await this.bank('pubCfg', {}).catch(() => null);
+        if (cfg?.notify?.[kind] === false) return;
+      }
+      const keyboard = appButton(this.env, '🃏 Открыть стол', room.id);
+      await Promise.all(to.map((id) => sendMessage(this.env, id, text, keyboard ? { reply_markup: keyboard } : {})));
+    })().catch(() => {});
+    this.ctx.waitUntil?.(job);
+    this.sent = job; // для тестов
+  }
+
+  // Обязательная подписка проверяется при входе за стол (владельца не проверяем).
+  async checkSub(user) {
+    if (!this.env.BANK || String(user.id) === String(this.env.ADMIN_ID)) return;
+    const cfg = await this.bank('pubCfg', {}).catch(() => null);
+    const sub = cfg?.subscribe;
+    if (!sub?.required || !sub.channels?.length) return;
+    const missing = await missingChannels(this.env, user.id, sub.channels);
+    if (missing.length) throw new NeedSub(missing);
   }
 
   // Окно согласия закрылось: за столом остаются только согласившиеся. Двое и больше — новая партия, иначе ждём игроков.
@@ -305,6 +354,7 @@ export class Room {
 
       const user = ws.deserializeAttachment();
       if (!user) throw new Error('Нет авторизации');
+      if (msg.type === 'away') return void ws.serializeAttachment({ ...user, away: msg.on === true }); // приложение свёрнуто или снова открыто
       const room = await this.load();
       const seat = room.players.findIndex((p) => p.id === user.id);
       if (seat < 0) throw new Error('Вы не в этой комнате');
@@ -340,7 +390,7 @@ export class Room {
       }
       await this.commit(room);
     } catch (e) {
-      ws.send(JSON.stringify({ type: 'error', message: e.message }));
+      ws.send(JSON.stringify({ type: 'error', message: e.message, ...(e instanceof NeedSub ? { needSub: e.channels } : {}) }));
     }
   }
 
@@ -364,9 +414,13 @@ export class Room {
       } else if (room.players.length >= room.opts.seats) {
         throw new Error('Лобби заполнено');
       }
+      await this.checkSub(user);
       if (room.opts.stake > 0) await this.bank('hold', { user, amount: room.opts.stake, ref: this.holdRef(room) });
+      const others = room.players.map((p) => p.id);
       room.players.push(user);
+      ws.serializeAttachment(user); // уже за столом: уведомления ниже не должны прийти ему самому
       if (room.players.length === room.opts.seats) this.startGame(room);
+      else if (others.length) this.notify(room, 'join', others, `👤 ${user.name} сел за ваш стол — ${room.players.length} из ${room.opts.seats}. Игра начнётся, когда соберутся все${room.players.length >= 2 ? ' или создатель нажмёт «Начать»' : ''}.`);
       await this.save(room);
     }
     ws.serializeAttachment(user);

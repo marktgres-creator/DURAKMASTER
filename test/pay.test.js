@@ -69,27 +69,103 @@ test('CryptoBot: отказ кошелька — «точно не ушло», �
   await assert.rejects(c.p.cryptobot.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' }), (e) => e.definitive === false, 'ответ не JSON от шлюза — исход неизвестен');
 });
 
-test('xRocket: счёт, статус, выплата, баланс', async () => {
-  let r = { success: true, data: { id: 'inv1', link: 'https://t.me/xrocket?start=inv_1' } };
-  const { p, calls } = mk({ XROCKET_TOKEN: TOKEN_B }, () => ({ body: r }));
-  assert.deepEqual(await p.xrocket.createInvoice({ amount: 3 * MICRO, ref: 'dREF', description: 'x' }), { extId: 'inv1', url: 'https://t.me/xrocket?start=inv_1' });
+test('xRocket, новый Pay API: Bearer-ключ, суммы строками, счёт, статус, выплата, баланс', async () => {
+  let r = { status: 201, body: { id: 'inv1', status: 'active', links: { telegramBotLink: 'https://t.me/xRocket?start=inv_1' } } };
+  const { p, calls } = mk({ XROCKET_TOKEN: TOKEN_B }, () => r);
+  assert.deepEqual(await p.xrocket.createInvoice({ amount: 3 * MICRO, ref: 'dREF', description: 'x' }), { extId: 'inv1', url: 'https://t.me/xRocket?start=inv_1' });
   const c = calls[0];
-  assert.equal(c.url, 'https://pay.xrocket.tg/tg-invoices');
-  assert.equal(c.headers['Rocket-Pay-Key'], TOKEN_B);
-  assert.deepEqual([c.body.amount, c.body.currency, c.body.numPayments, c.body.payload], [3, 'USDT', 1, 'dREF']);
-  r = { success: true, data: { status: 'inactive', paid: 3 } };
+  assert.equal(c.url, 'https://pay.api.xrocket.exchange/api/v1/invoices');
+  assert.equal(c.method, 'POST');
+  assert.equal(c.headers.Authorization, `Bearer ${TOKEN_B}`);
+  assert.equal(c.headers['Rocket-Pay-Key'], undefined);
+  assert.deepEqual([c.body.priceAmount, c.body.priceCurrency, c.body.numPayments, c.body.clientInvoiceId, c.body.expiresIn], ['3', 'USDT', 1, 'dREF', 3600000]);
+  assert.equal(p.xrocket.mode, 'current');
+
+  r = { body: { id: 'inv1', status: 'paid' } };
   assert.equal(await p.xrocket.invoiceStatus('inv1'), 'paid');
-  assert.equal(calls.at(-1).url, 'https://pay.xrocket.tg/tg-invoices/inv1');
-  r = { success: true, data: { status: 'active', paid: 0 } };
-  assert.equal(await p.xrocket.invoiceStatus('inv1'), 'active');
-  r = { success: true, data: {} };
+  assert.equal(calls.at(-1).url, 'https://pay.api.xrocket.exchange/api/v1/invoice?invoiceId=inv1');
+  for (const [st, want] of [['active', 'active'], ['partially_paid', 'active'], ['expired', 'expired'], ['cancelled', 'expired']]) {
+    r = { body: { id: 'inv1', status: st } };
+    assert.equal(await p.xrocket.invoiceStatus('inv1'), want, st);
+  }
+
+  r = { status: 201, body: { payoutId: 'p1', status: 'finished' } };
   await p.xrocket.transfer({ tgUserId: 42, amount: 2_500_000, ref: 'wREF' });
-  assert.equal(calls.at(-1).url, 'https://pay.xrocket.tg/app/transfer');
+  assert.equal(calls.at(-1).url, 'https://pay.api.xrocket.exchange/api/v1/payouts');
+  assert.deepEqual(calls.at(-1).body, { target: '42', targetType: 'telegram_user_id', asset: 'USDT', amount: '2.5', clientPayoutId: 'wREF', description: 'Вывод из Durak Master' });
+  r = { status: 201, body: { payoutId: 'p1', status: 'pending' } };
+  await assert.rejects(p.xrocket.transfer({ tgUserId: 42, amount: MICRO, ref: 'w2' }), (e) => e.definitive === false, 'в обработке — исход неизвестен');
+  r = { status: 201, body: { payoutId: 'p1', status: 'failed' } };
+  await assert.rejects(p.xrocket.transfer({ tgUserId: 42, amount: MICRO, ref: 'w3' }), (e) => e.definitive === true);
+
+  r = { body: { balances: [{ asset: 'USDT', balance: '9', available: '7.25', holds: '1.75' }] } };
+  assert.deepEqual(await p.xrocket.balances(), [{ asset: 'USDT', available: 7.25, onhold: 1.75 }]);
+  assert.equal(calls.at(-1).url, 'https://pay.api.xrocket.exchange/api/v1/balances');
+});
+
+test('xRocket: повтор того же вывода не платит дважды — смотрим статус по нашему id', async () => {
+  const { p, calls } = mk({ XROCKET_TOKEN: TOKEN_B }, (url) => (url.endsWith('/payouts')
+    ? { status: 400, body: { type: '/api/problems/payout_client_id_duplicate', title: 'dup', status: 400, detail: 'The specified client payout ID is already in use' } }
+    : { body: { payoutId: 'p1', clientPayoutId: 'wREF', status: 'finished' } }));
+  await p.xrocket.transfer({ tgUserId: 42, amount: MICRO, ref: 'wREF' });
+  assert.equal(calls.at(-1).url, 'https://pay.api.xrocket.exchange/api/v1/payout?clientPayoutId=wREF');
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 1);
+});
+
+test('xRocket: отказы с подсказками, нехватка денег у приложения — «точно не ушло»', async () => {
+  const bad = mk({ XROCKET_TOKEN: TOKEN_B }, { status: 400, body: { type: '/api/problems/amount_more_than_app_balance', title: 'x', status: 400, detail: 'Amount more than app balance' } });
+  await assert.rejects(bad.p.xrocket.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' }), (e) => e.definitive === true && /Касса/.test(e.message));
+  const down = mk({ XROCKET_TOKEN: TOKEN_B }, { status: 500, body: { type: '/api/problems/internal_error', detail: 'Internal exception' } });
+  await assert.rejects(down.p.xrocket.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' }), (e) => e.definitive === false);
+});
+
+test('xRocket: ключ старого приложения (Legacy) — автоматически работаем через старый API', async () => {
+  const { p, calls } = mk({ XROCKET_TOKEN: TOKEN_B }, (url) => {
+    if (url.startsWith('https://pay.api.xrocket.exchange')) return { status: 401, body: { type: '/api/problems/unauthorized', status: 401, detail: 'Unknown API Key' } };
+    if (url.endsWith('/tg-invoices')) return { body: { success: true, data: { id: 77, link: 'https://t.me/xrocket?start=inv_77' } } };
+    if (url.includes('/tg-invoices/77')) return { body: { success: true, data: { status: 'paid' } } };
+    if (url.endsWith('/app/info')) return { body: { success: true, data: { balances: [{ currency: 'USDT', balance: 5 }] } } };
+    return { body: { success: true, data: {} } };
+  });
+  const inv = await p.xrocket.createInvoice({ amount: 3 * MICRO, ref: 'dREF', description: 'x' });
+  assert.deepEqual(inv, { extId: 'L:77', url: 'https://t.me/xrocket?start=inv_77' });
+  const legacy = calls.at(-1);
+  assert.equal(legacy.url, 'https://pay.xrocket.exchange/tg-invoices');
+  assert.equal(legacy.headers['Rocket-Pay-Key'], TOKEN_B);
+  assert.deepEqual([legacy.body.amount, legacy.body.currency, legacy.body.payload], [3, 'USDT', 'dREF']);
+  assert.equal(p.xrocket.mode, 'legacy');
+  const n = calls.length;
+  assert.equal(await p.xrocket.invoiceStatus('L:77'), 'paid');
+  assert.deepEqual(await p.xrocket.balances(), [{ asset: 'USDT', available: 5, onhold: 0 }]);
+  assert.ok(calls.slice(n).every((c) => c.url.startsWith('https://pay.xrocket.exchange')), 'режим запомнен: новый API больше не дёргаем');
+  await p.xrocket.transfer({ tgUserId: 42, amount: 2_500_000, ref: 'wREF' });
   assert.deepEqual(calls.at(-1).body, { tgUserId: 42, currency: 'USDT', amount: 2.5, transferId: 'wREF', description: 'Вывод из Durak Master' });
-  r = { success: true, data: { balances: [{ currency: 'USDT', balance: 7.25 }] } };
-  assert.deepEqual(await p.xrocket.balances(), [{ asset: 'USDT', available: 7.25, onhold: 0 }]);
-  const bad = mk({ XROCKET_TOKEN: TOKEN_B }, { status: 400, body: { success: false, message: 'Insufficient funds' } });
-  await assert.rejects(bad.p.xrocket.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' }), (e) => e.definitive === true);
+});
+
+test('xRocket: номера счёта из webhook нового и старого формата', () => {
+  const p = makeProviders({ XROCKET_TOKEN: TOKEN_B }, {});
+  assert.deepEqual(p.xrocket.webhookRefs({ id: 'h1', type: 'invoice', data: { event: 'invoice_status_changed', invoice: { id: 'inv1', clientInvoiceId: 'dREF', status: 'paid' } } }), ['inv1', 'dREF']);
+  assert.deepEqual(p.xrocket.webhookRefs({ type: 'invoicePay', data: { id: 77, payload: 'dREF' } }), ['L:77', '77', 'dREF']);
+});
+
+test('xRocket: подпись webhook нового API — HMAC «время.тело» секретом вебхуков', async () => {
+  const raw = '{"id":"1"}';
+  const ts = '1700000000000';
+  const sig = createHmac('sha256', 'whsec').update(`${ts}.${raw}`).digest('hex');
+  const p = makeProviders({ XROCKET_TOKEN: TOKEN_B, XROCKET_WEBHOOK_SECRET: 'whsec' }, {});
+  assert.equal(p.xrocket.token, TOKEN_B, 'секрет вебхуков не принимается за ключ API');
+  assert.equal(await p.xrocket.verify(raw, sig, ts), true);
+  assert.equal(await p.xrocket.verify(raw + ' ', sig, ts), false);
+});
+
+test('CryptoBot: без комментариев — новым приложениям они недоступны', async () => {
+  const { p, calls } = mk({ CRYPTOBOT_TOKEN: TOKEN_A }, { body: { ok: true, result: { invoice_id: 1, bot_invoice_url: 'https://t.me/CryptoBot?start=x' } } });
+  await p.cryptobot.createInvoice({ amount: MICRO, ref: 'd', description: 'x' });
+  assert.equal(calls[0].body.allow_comments, false);
+  await p.cryptobot.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' });
+  assert.equal('comment' in calls.at(-1).body, false);
+  const off = mk({ CRYPTOBOT_TOKEN: TOKEN_A }, { status: 400, body: { ok: false, error: { code: 403, name: 'METHOD_DISABLED' } } });
+  await assert.rejects(off.p.cryptobot.transfer({ tgUserId: 1, amount: MICRO, ref: 'w' }), (e) => e.definitive && /включите переводы/.test(e.message));
 });
 
 test('подпись webhook: HMAC-SHA256 тела ключом SHA256(токен)', async () => {

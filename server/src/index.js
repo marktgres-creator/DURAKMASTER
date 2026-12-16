@@ -1,7 +1,9 @@
 export { Room } from './room.js';
 export { Matchmaker } from './match.js';
 export { Bank } from './bank.js';
+export { Hall } from './hall.js';
 import { handleUpdate } from './bot.js';
+import { missingChannels, probeChannel, normChannel } from './tg.js';
 import { verifyInitData } from './auth.js';
 import { MICRO } from './money.js';
 
@@ -20,6 +22,14 @@ const money = (x) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+const isAdmin = (env, user) => String(user.id) === String(env.ADMIN_ID);
+
+// На какие обязательные каналы игрок не подписан (владельца не проверяем).
+async function needSub(env, user, subscribe, fresh = false) {
+  if (!subscribe?.required || !subscribe.channels?.length || isAdmin(env, user)) return [];
+  return missingChannels(env, user.id, subscribe.channels, { fresh });
+}
+
 // Все запросы кошелька подписаны initData из Telegram; владелец определяется по ADMIN_ID, а не по словам клиента.
 async function api(request, env, url) {
   if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
@@ -32,7 +42,13 @@ async function api(request, env, url) {
   switch (path) {
     case 'me': {
       const res = await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'me', user: u }) });
-      return json({ ...(await res.json()), admin: String(user.id) === String(env.ADMIN_ID) }, res.status);
+      const me = await res.json();
+      const missing = res.ok ? await needSub(env, user, me.cfg?.subscribe) : [];
+      return json({ ...me, admin: isAdmin(env, user), needSub: missing }, res.status);
+    }
+    case 'subcheck': {
+      const cfg = await (await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'pubCfg' }) })).json();
+      return json({ needSub: await needSub(env, user, cfg.subscribe, true) });
     }
     case 'adult': return rpc(env, { op: 'adult', user: u });
     case 'history': return rpc(env, { op: 'history', user: u });
@@ -55,6 +71,19 @@ async function api(request, env, url) {
       case 'admin/probe': return rpc(env, { op: 'a.probe', ...a, provider: String(body.provider) });
       case 'admin/plog': return rpc(env, { op: 'a.plog', ...a });
       case 'admin/credit': return rpc(env, { op: 'a.credit', ...a, id: String(body.id) });
+      case 'admin/adjust': return rpc(env, { op: 'a.adjust', ...a, id: Number(body.id), dir: String(body.dir), amount: money(body.amount), all: body.all === true, note: String(body.note || '') });
+      case 'admin/topup': return rpc(env, { op: 'a.topup', ...a, provider: String(body.provider), amount: money(body.amount) });
+      case 'admin/topups': return rpc(env, { op: 'a.topups', ...a });
+      case 'admin/topup/check': return rpc(env, { op: 'a.topupCheck', ...a, id: String(body.id) });
+      case 'admin/broadcast': return rpc(env, { op: 'a.broadcast', ...a, text: String(body.text || ''), button: body.button !== false, test: body.test === true });
+      case 'admin/broadcast/status': return rpc(env, { op: 'a.broadcastStatus', ...a });
+      case 'admin/broadcast/cancel': return rpc(env, { op: 'a.broadcastCancel', ...a });
+      case 'admin/channel/parse': {
+        const ch = normChannel(body.input);
+        if (!ch) return json({ error: 'Укажите канал как @username, ссылку t.me/… или id вида -100…' }, 400);
+        return json({ channel: { ...ch, ...(await probeChannel(env, ch.chat)) } });
+      }
+      case 'admin/channel/probe': return json(await probeChannel(env, String(body.chat || '')));
       default: break;
     }
   }
@@ -68,8 +97,10 @@ export default {
     // Уведомления кошельков: только повод проверить счёт через API, поэтому подделка webhook ничего не зачисляет.
     const hook = url.pathname.match(/^\/pay\/(cryptobot|xrocket)$/);
     if (hook && request.method === 'POST' && env.BANK) {
-      const sig = request.headers.get(hook[1] === 'cryptobot' ? 'crypto-pay-api-signature' : 'rocket-pay-signature') || '';
-      await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'webhook', provider: hook[1], raw: (await request.text()).slice(0, 20_000), sig }) });
+      const h = (name) => request.headers.get(name) || '';
+      const sig = hook[1] === 'cryptobot' ? h('crypto-pay-api-signature') : h('signature') || h('rocket-pay-signature');
+      const ts = hook[1] === 'xrocket' ? h('signature-timestamp') : '';
+      await bank(env).fetch('https://bank/rpc', { method: 'POST', body: JSON.stringify({ op: 'webhook', provider: hook[1], raw: (await request.text()).slice(0, 20_000), sig, ts }) });
       return new Response('ok');
     }
     if (url.pathname === '/pay/mock' && request.method === 'POST' && env.PAY_MOCK === '1' && env.BANK) {
@@ -81,6 +112,7 @@ export default {
       return new Response(res.body, { headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
     }
     if (url.pathname === '/bot' && request.method === 'POST') return handleUpdate(request, env);
+    if (url.pathname === '/hall') return env.HALL.get(env.HALL.idFromName('main')).fetch(request); // общий чат
     const match = url.pathname.match(/^\/room\/([A-Za-z0-9_-]{6,32})$/);
     if (!match) return new Response('durak server ok');
     return env.ROOMS.get(env.ROOMS.idFromName(match[1])).fetch(request);
