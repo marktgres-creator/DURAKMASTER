@@ -12,7 +12,7 @@ import { makeProviders, ProviderError, secretNames } from './pay.js';
 import { Fail, fail } from './errors.js';
 
 // Версия соглашений: поменяете тексты в web/legal — увеличьте её, и игроки примут их заново.
-export const TERMS_VERSION = '2026-12-16';
+export const TERMS_VERSION = '2026-12-16.2';
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 
@@ -147,10 +147,10 @@ export class Bank {
       case 'daily': return this.dailyClaim(b.user);
       case 'status': return this.statusInfo(b.user.id);
       case 'friends': return this.friends(b.user);
-      case 'friendAdd': return this.friendAdd(b);
+      case 'friendAdd': if (this.cfg().features.friends === false) fail('Эта функция сейчас выключена'); return this.friendAdd(b);
       case 'friendAccept': return this.friendAccept(b);
       case 'friendRemove': return this.friendRemove(b);
-      case 'friendInvite': return this.friendInvite(b);
+      case 'friendInvite': if (this.cfg().features.friends === false) fail('Эта функция сейчас выключена'); return this.friendInvite(b);
       case 'myTickets': return this.myTickets(b.user);
       case 'ticketOpen': return this.ticketOpen(b);
       case 'ticketThread': return this.ticketThread(b);
@@ -159,7 +159,7 @@ export class Bank {
       case 'replay': return this.replayGet({ ref: String(b.ref || ''), user: b.user });
       case 'cups': return this.cupList(b.user);
       case 'cup': return this.cupView({ id: b.id, user: b.user });
-      case 'cupJoin': return this.cupJoin(b);
+      case 'cupJoin': if (this.cfg().features.cups === false) fail('Эта функция сейчас выключена'); return this.cupJoin(b);
       case 'cupLeave': return this.cupLeave(b);
       case 'cupResult': return this.cupResult(b);
       case 'setLang': this.touch(b.user); this.run('UPDATE users SET lang = ? WHERE id = ?', b.lang === 'en' ? 'en' : 'ru', b.user.id); return { ok: true };

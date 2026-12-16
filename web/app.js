@@ -24,7 +24,8 @@ const me = tg.initDataUnsafe?.user || {};
 const urlRoom = new URLSearchParams(location.search).get('room') || '';
 let roomId = tg.initDataUnsafe?.start_param || (/^[A-Za-z0-9_-]{6,32}$/.test(urlRoom) ? urlRoom : null);
 let createOpts = null; // правила, с которыми создаём новое лобби
-const form = { seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 }; // stake — в долларах
+const form = { seats: 2, deckSize: 36, transfer: false, public: true, stake: 0, cheat: false }; // stake — в долларах
+let catchMode = false; // шулерный стол: ждём, на какую карту указать
 const nodes = new Map(); // ключ карты -> элемент; элементы живут между ходами, поэтому карты плавно перелетают
 let socket;
 let state;
@@ -63,7 +64,7 @@ function connect() {
   if (!window.CONFIG.SERVER_URL) return void showMessage('Сервер не настроен');
   socket = new WebSocket(`${window.CONFIG.SERVER_URL.replace(/^http/, 'ws')}/room/${roomId}`);
   socket.onopen = () => {
-    send({ type: 'hello', initData: tg.initData, opts: createOpts });
+    send({ type: 'hello', initData: tg.initData, opts: createOpts, lang: LANG });
     if (document.hidden) send({ type: 'away', on: true });
   };
   socket.onclose = () => {
@@ -84,8 +85,14 @@ function connect() {
     if (msg.type === 'toast') return flash(msg.text);
     if (msg.type === 'profile') return showProfileCard(msg);
     createOpts = null;
+    if (msg.type === 'lobby' && window.pendingInvite && roomId) { // стол создан из списка друзей — зовём друга
+      const fid = window.pendingInvite;
+      window.pendingInvite = null;
+      api('friend/invite', { fid, room: roomId }).then(() => flash('Друг получил приглашение от бота'), (e) => flash(e.message));
+    }
     prev = state;
     state = msg.type === 'lobby' ? lobbyState(msg) : msg;
+    if (state.lobby) state.cup = msg.cup || null;
     playDiff(prev, state);
     selected = null;
     deadlineAt = Date.now() + (msg.timeLeft || 0);
@@ -176,7 +183,7 @@ const mountChat = (parent) => parent.contains(chatBox) || parent.append(chatBox)
 
 function addChat(m) {
   const row = document.createElement('div');
-  row.className = `msg${m.mine ? ' mine' : ''}`;
+  row.className = `msg${m.mine ? ' mine' : ''}${m.admin ? ' admin' : ''}`;
   const who = document.createElement('b');
   who.textContent = m.name;
   const text = document.createElement('span');
@@ -439,10 +446,11 @@ function showMenu() {
   if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
   const name = myName();
   setScreen(`<div class="topbar"><button class="who" id="toMe">${photoOf({ name, photo: me.photo_url })}<div><b>${esc(name)}</b><span id="whoSub">Добро пожаловать за стол</span></div></button>
-      <div class="tb-r"><button class="iconbtn" id="adm" hidden aria-label="Админка">${ICON.admin}</button><button class="balchip" id="bal" aria-label="Баланс"><i></i><span data-balance>${wallet ? `${money(wallet.balance)} $` : '— $'}</span></button></div></div>
+      <div class="tb-r"><button class="iconbtn" id="adm" hidden aria-label="Админка">${ICON.admin}</button><button class="coinchip" id="coinsChip" aria-label="Фишки"><span data-coins>${wallet?.coins ?? 0} 🪙</span></button><button class="balchip" id="bal" aria-label="Баланс"><i></i><span data-balance>${wallet ? `${money(wallet.balance)} $` : '— $'}</span></button></div></div>
     <div class="hero">${LOGO}<h1>Durak Master<small>Подкидной и переводной дурак онлайн</small></h1></div>
     <button class="big cta quick" id="quick">${ICON.bolt}<span><b>Быстрая игра</b><em>Подберём стол за секунды</em></span></button>
     <div class="duo"><button class="card2" id="find">${ICON.find}<b>Найти стол</b><em id="openCount">Открытые столы</em></button><button class="card2" id="create">${ICON.plus}<b>Создать стол</b><em>Свои правила и ставка</em></button></div>
+    <div class="quad"><button id="qCups"><i>🏆</i><span>Турниры</span></button><button id="qFriends"><i>👥</i><span>Друзья</span><b class="badge" id="qFrB" hidden></b></button><button id="qRef"><i>🎁</i><span>Пригласить</span></button><button id="qDaily"><i>🪙</i><span>Бонус</span><b class="badge dot" id="qDayB" hidden></b></button></div>
     <div class="panel" id="preview" hidden><div class="ph3"><h3>Сейчас ждут игроков</h3><button class="link" id="allTables">Все ${ICON.chevron}</button></div><div id="previewList"></div></div>
     <div id="news"></div><div class="err"></div>`, 'home');
   const banner = () => {
@@ -458,6 +466,11 @@ function showMenu() {
   $('toMe').onclick = showProfile;
   $('bal').onclick = () => showWallet();
   $('adm').onclick = () => showAdmin();
+  $('coinsChip').onclick = () => showCoins(showMenu);
+  $('qCups').onclick = () => showCups(showMenu);
+  $('qFriends').onclick = () => showFriends(showMenu);
+  $('qRef').onclick = () => showRef(showMenu);
+  $('qDaily').onclick = () => showCoins(showMenu);
   const paintNews = () => {
     const ch = channelsOf()[0];
     if (!ch || !$('news')) return;
@@ -470,6 +483,12 @@ function showMenu() {
     if (wallet?.needSub?.length) return showSubGate(wallet.needSub, showMenu);
     if (wallet?.admin && $('adm')) $('adm').hidden = false;
     banner();
+    screenEl.querySelectorAll('[data-coins]').forEach((x) => { x.textContent = `${wallet?.coins ?? 0} 🪙`; });
+    if ($('qFrB') && wallet?.friendReq) { $('qFrB').hidden = false; $('qFrB').textContent = wallet.friendReq; }
+    if ($('qDayB') && wallet?.daily && !wallet.daily.claimed) $('qDayB').hidden = false;
+    const ft = wallet?.cfg?.features || {};
+    if (ft.cups === false && $('qCups')) $('qCups').hidden = true;
+    if (ft.friends === false && $('qFriends')) $('qFriends').hidden = true;
     if (wallet?.stats && $('whoSub')) $('whoSub').textContent = wallet.stats.games ? `Партий: ${wallet.stats.games} · побед: ${wallet.stats.wins}` : 'Первая партия впереди';
     paintNews();
   });
@@ -509,10 +528,15 @@ async function showProfile() {
         <div class="kv"><span>Был дураком</span><b>${st.losses}</b><span>Ничьих</span><b>${st.draws}</b><span>Лучший выигрыш</span><b>${st.best ? `+${money(st.best)} $` : '—'}</b><span>Оборот ставок</span><b>${money(st.turnover || 0)} $</b></div></div>
       <div class="panel menu">
         <button class="row" id="pAch">${IC('<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/>')}<span>Достижения<em>закрепите любимое — его увидят за столом</em></span>${ICON.chevron}</button>
+        <button class="row" id="pStatus"><i class="rowico">${['🙂', '🥉', '🥈', '🥇', '💠', '💎'][wallet?.status?.id || 0]}</i><span>Статус: ${esc(wallet?.status?.title || 'Новичок')}<em>фишки ×${wallet?.status?.coinsX || 1}, предметы за статус</em></span>${ICON.chevron}</button>
+        <button class="row" id="pCoins"><i class="rowico">🪙</i><span>Фишки<em>${wallet?.coins ?? 0} · ежедневный бонус${wallet?.daily && !wallet.daily.claimed ? ' ждёт' : ''}</em></span>${ICON.chevron}</button>
+        <button class="row" id="pFriends"><i class="rowico">👥</i><span>Друзья${wallet?.friendReq ? ` <b class="badge">${wallet.friendReq}</b>` : ''}</span>${ICON.chevron}</button>
+        <button class="row" id="pRef"><i class="rowico">🎁</i><span>Пригласить друга<em>${wallet?.refPending ? `к получению ${money(wallet.refPending)} $` : 'процент с комиссии за друзей'}</em></span>${ICON.chevron}</button>
+        <button class="row" id="pGames"><i class="rowico">🎬</i><span>Мои партии<em>повторы с открытыми картами</em></span>${ICON.chevron}</button>
         <button class="row" id="pEmo">${IC('<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01" stroke-width="2.6"/>')}<span>Мой набор эмоций</span>${ICON.chevron}</button>
         <button class="row" id="pWal">${ICON.wallet}<span>Кошелёк<em>${wallet ? `${money(wallet.balance)} $` : ''}</em></span>${ICON.chevron}</button>
         <button class="row" id="pSet">${IC('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/>')}<span>Настройки<em>звук, музыка, вибрация, топ</em></span>${ICON.chevron}</button>
-        ${wallet?.bot ? `<button class="row" id="pHelp">${IC('<path d="M4 13a8 8 0 1 1 16 0v4a2 2 0 0 1-2 2h-2v-6h4M4 13v4a2 2 0 0 0 2 2h2v-6H4"/>')}<span>Поддержка<em>Ответим в чате с ботом</em></span>${ICON.chevron}</button>` : ''}
+        <button class="row" id="pHelp">${IC('<path d="M4 13a8 8 0 1 1 16 0v4a2 2 0 0 1-2 2h-2v-6h4M4 13v4a2 2 0 0 0 2 2h2v-6H4"/>')}<span>Поддержка${wallet?.tickets ? ` <b class="badge">${wallet.tickets}</b>` : ''}<em>обращения и ответы</em></span>${ICON.chevron}</button>
         ${ch ? `<button class="row" id="pChan">${ICON.news}<span>${esc(ch.title || 'Наш канал')}</span>${ICON.chevron}</button>` : ''}
         ${wallet?.admin ? `<button class="row" id="pAdm">${ICON.admin}<span>Админка</span>${ICON.chevron}</button>` : ''}
       </div><div class="err"></div>`, 'me');
@@ -520,7 +544,12 @@ async function showProfile() {
     $('pEmo').onclick = () => showEmoSet();
     $('pWal').onclick = () => showWallet();
     $('pSet').onclick = () => showPrefs();
-    if ($('pHelp')) $('pHelp').onclick = openBot;
+    $('pHelp').onclick = () => showTickets();
+    $('pStatus').onclick = () => showStatus();
+    $('pCoins').onclick = () => showCoins();
+    $('pFriends').onclick = () => showFriends(showProfile);
+    $('pRef').onclick = () => showRef();
+    $('pGames').onclick = () => showReplays();
     if ($('pChan')) $('pChan').onclick = () => tg.openTelegramLink(ch.url);
     if ($('pAdm')) $('pAdm').onclick = () => showAdmin();
   };
@@ -568,8 +597,10 @@ function showProfileCard(p) {
     <div class="stats3"><div><b>${p.games}</b><span>партий</span></div><div><b>${p.wins}</b><span>побед</span></div><div><b>${p.winRate}%</b><span>доля побед</span></div></div>
     <div class="kv"><span>Проиграл (был дураком)</span><b>${p.losses}</b><span>Ничьих</span><b>${p.draws}</b><span>Лучший выигрыш</span><b>${p.best ? `+${money(p.best)} $` : '—'}</b>${p.bestStreak ? `<span>Лучшая серия побед</span><b>${p.bestStreak}</b>` : ''}</div>
     ${p.achs?.length ? `<div class="achrow"><span>Достижения · ${p.achCount}</span><div>${p.achs.map((a) => pinHTML(a, 'pin mid')).join('')}</div></div>` : ''}
-    ${Number.isInteger(p.seat) && state && p.seat !== state.you ? '<button class="big ghost slim" id="reportBtn">Пожаловаться</button>' : ''}</div>`;
+    ${p.bot ? '<p class="note center">🤖 Бот для тренировки</p>' : ''}
+    ${Number.isInteger(p.seat) && state && p.seat !== state.you && !p.bot ? '<div class="row2"><button class="big slim" id="friendBtn">Добавить в друзья</button><button class="big ghost slim" id="reportBtn">Пожаловаться</button></div>' : ''}</div>`;
   document.body.append(wrap);
+  if ($('friendBtn')) $('friendBtn').onclick = () => { send({ type: 'friend', seat: p.seat }); $('friendBtn').disabled = true; $('friendBtn').textContent = 'Отправлено ✓'; };
   if ($('reportBtn')) {
     $('reportBtn').onclick = () => {
       const go = (reason) => { if (reason) { send({ type: 'report', seat: p.seat, reason }); wrap.remove(); } };
@@ -608,6 +639,8 @@ function leaveRoom() {
 
 function resetLocal() {
   clearInterval(ticker);
+  catchMode = false;
+  document.body.classList.remove('catching');
   peekPick = false;
   document.querySelector('#avatars .peek')?.remove();
   socket = state = prev = roomId = createOpts = null;
@@ -631,7 +664,7 @@ function askLeave() {
 }
 $('exitBtn').onclick = askLeave;
 
-const modeLabel = (o) => (o.transfer ? 'Переводной' : 'Подкидной');
+const modeLabel = (o) => `${o.transfer ? 'Переводной' : 'Подкидной'}${o.cheat ? ' · шулерный' : ''}`;
 
 function seg(key, items) {
   return `<div class="seg" data-key="${key}">${items.map(([v, t, off]) => `<button data-v="${v}" class="${form[key] === v ? 'on' : ''}" ${off ? 'disabled' : ''}>${t}</button>`).join('')}</div>`;
@@ -658,6 +691,7 @@ async function showSettings() {
     <div class="panel"><h3>Игроков</h3>${seg('seats', [[2, '2'], [3, '3'], [4, '4']])}
       <h3>Колода</h3>${seg('deckSize', [[24, '24 карты'], [36, '36 карт'], [52, '52 карты']])}
       <h3>Вид игры</h3>${seg('transfer', [[false, 'Подкидной'], [true, 'Переводной']])}
+      ${wallet?.cfg?.features?.cheat === false ? '' : `<h3>Шулерный режим</h3>${seg('cheat', [[false, 'Выкл'], [true, 'Вкл']])}`}${form.cheat ? '<p class="note">Можно ходить не по правилам. Заметили — нажмите «Поймать» и карту: пойманный шулер забирает карты со стола, ошибся с обвинением — тянете карту сами.</p>' : ''}
       <h3>Стол</h3>${seg('public', [[true, 'Открытый'], [false, 'По приглашению']])}</div>
     <div class="panel"><h3>Ставка с каждого игрока</h3>${seg('stake', stakes.map((v) => [v, v ? `${v} $` : 'Бесплатно']))}
       ${c ? `<input class="field" id="own" inputmode="decimal" autocomplete="off" placeholder="Своя ставка, от ${money(c.minStake)} $" value="${stakes.includes(form.stake) ? '' : form.stake || ''}">` : '<p class="note">Платные столы сейчас недоступны.</p>'}
@@ -666,7 +700,7 @@ async function showSettings() {
   screenEl.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = () => {
       const key = b.parentElement.dataset.key;
-      form[key] = ['transfer', 'public'].includes(key) ? b.dataset.v === 'true' : Number(b.dataset.v);
+      form[key] = ['transfer', 'public', 'cheat'].includes(key) ? b.dataset.v === 'true' : Number(b.dataset.v);
       showSettings();
     };
   });
@@ -992,6 +1026,12 @@ function grab(e, el) {
     return;
   }
   if (zone === 'table') {
+    if (catchMode) {
+      const pair = state.table.find((p) => p.a === card || p.d === card);
+      catchMode = false;
+      if (pair) { send({ type: 'catch', target: pair.a }); sound.play('tap'); }
+      return render();
+    }
     if (selected) play(selected, card);
     return;
   }
@@ -1155,7 +1195,7 @@ function renderHint() {
   const el = $('hint');
   let html = '';
   if (s.lobby) {
-    html = `<b>Игроки: ${s.players.length} из ${s.n}</b><span>${modeLabel(s.opts)} · ${s.opts.deckSize} карт · ${s.opts.public ? 'открытый стол' : 'по приглашению'}</span>${s.opts.stake ? `<span class="stakeline">Ставка ${money(s.opts.stake)} $ · банк ${money(s.opts.stake * s.n)} $</span>` : ''}`;
+    html = `${s.cup ? `<span class="stakeline">🏆 ${esc(s.cup.title)} · раунд ${s.cup.round}</span>` : ''}<b>Игроки: ${s.players.length} из ${s.n}</b><span>${modeLabel(s.opts)} · ${s.opts.deckSize} карт · ${s.cup ? 'матч турнира' : s.opts.public ? 'открытый стол' : 'по приглашению'}</span>${s.opts.stake ? `<span class="stakeline">Ставка ${money(s.opts.stake)} $ · банк ${money(s.opts.stake * s.n)} $</span>` : ''}`;
   } else if (s.over && s.readyLeft) {
     const gone = s.players[s.you]?.gone;
     html = gone ? '<b>Вы вылетели со стола</b><span>Загляните в меню и найдите новую игру</span>'
@@ -1172,7 +1212,8 @@ function renderHint() {
 
 function render() {
   const s = state;
-  $('status').textContent = s.paused ? `⏸ Стол на паузе: ${s.paused}` : peekPick ? 'Выберите, чьи карты подсмотреть' : statusText();
+  if (catchMode && (!s.table.length || s.over || s.lobby)) catchMode = false;
+  $('status').textContent = s.paused ? `⏸ Стол на паузе: ${s.paused}` : catchMode ? '🕵️ Нажмите на карту, сыгранную не по правилам' : peekPick ? 'Выберите, чьи карты подсмотреть' : statusText();
   renderAvatars();
   renderHint();
   renderPerks();
@@ -1180,8 +1221,11 @@ function render() {
   const actions = [];
   const open = s.table.some((p) => !p.d);
   if (s.lobby) {
-    if (s.you === 0) actions.push(button('Начать', () => send({ type: 'start' }), s.players.length < 2));
-    actions.push(button('Пригласить', invite));
+    if (s.cup) actions.push(button('Ждём соперника…', null, true));
+    else {
+      if (s.you === 0) actions.push(button('Начать', () => send({ type: 'start' }), s.players.length < 2));
+      actions.push(button('Позвать друга', pickFriend));
+    }
   } else if (s.over) {
     if (!s.players[s.you]?.gone && s.readyLeft) actions.push(s.ready[s.you] ? button('Ждём…', null, true) : button('Играть', () => send({ type: 'ready' })));
     if (s.fair?.seed) actions.push(button('🔒 Проверить раздачу', () => showFairCheck(s.fair, s)));
@@ -1191,7 +1235,9 @@ function render() {
   } else if (s.table.length && (s.taking || !open) && !s.passed.includes(s.you) && s.counts[s.you] > 0) {
     actions.push(button(s.taking ? 'Отдать' : 'Бито', () => send({ type: 'done' })));
   }
+  if (s.opts?.cheat && !s.lobby && !s.over && s.table.length) actions.push(button(catchMode ? 'Отмена' : '🕵️ Поймать', () => { catchMode = !catchMode; render(); }));
   $('actions').replaceChildren(...actions);
+  document.body.classList.toggle('catching', catchMode);
   draw();
 }
 

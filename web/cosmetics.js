@@ -8,10 +8,20 @@ const EMO_GLYPH = {
   t_nerd: '🤓', t_eyes: '👀', t_zip: '🤐', t_yawn: '🥱', t_clown: '🙃', t_cap: '🧢', t_money: '🤑', t_ninja: '🥷',
   y_crown: '👑', y_gem: '💎', y_trophy: '🏆', y_fire: '🔥', y_heart: '❤️‍🔥', y_star: '⭐', y_bolt: '⚡', y_moon: '🌙',
   r_dragon: '🐉', r_alien: '👽', r_shark: '🦈', r_wizard: '🧙', r_slot: '🎰', r_clover: '🍀', r_ghost: '👻', r_trophy: '🏅',
+  f_pizza: '🍕', f_burger: '🍔', f_sushi: '🍣', f_donut: '🍩', f_popcorn: '🍿', f_pepper: '🌶️', f_coffee: '☕', f_beer: '🍺',
+  s_ball: '⚽', s_basket: '🏀', s_box: '🥊', s_target: '🎯', s_medal: '🏅', s_racket: '🏓', s_bowling: '🎳', s_flag: '🏁',
+  l_cupid: '💘', l_kiss: '💋', l_rose: '🌹', l_letter: '💌', l_hug: '🤗', l_wink: '😉', l_hearts: '💞', l_hands: '🫶',
+  o_planet: '🪐', o_ufo: '🛸', o_comet: '☄️', o_astro: '🧑‍🚀', o_earth: '🌍', o_scope: '🔭', o_galaxy: '🌌', o_rocket: '🚀',
+  h_pumpkin: '🎃', h_web: '🕸️', h_bat: '🦇', h_zombie: '🧟', h_vampire: '🧛', h_crystal: '🔮', h_candle: '🕯️', h_skull: '☠️',
+  m_moai: '🗿', m_nails: '💅', m_melt: '🫠', m_tear: '🥲', m_huff: '😤', m_boom: '🤯', m_mono: '🧐', m_facepalm: '🤦',
+  n_music: '🎵', n_rainbow: '🌈', n_dizzy: '💫', n_cyclone: '🌀', n_sparkles: '✨', n_bomb: '💣', n_collision: '💥', n_eye: '👁️',
+  v_diamond: '💎', v_crown: '🤴', v_champagne: '🥂', v_cigar: '🚬', v_yacht: '🛥️', v_ring: '💍', v_moneybag: '💰', v_key: '🗝️',
 };
 // Анимированные эмоции (королевский пак и редкие): своё движение у каждой.
-const EMO_FX = { y_crown: 'spin', y_gem: 'shine', y_trophy: 'bounce', y_fire: 'flicker', y_heart: 'beat', y_star: 'spin', y_bolt: 'shake', y_moon: 'float' };
-const isRare = (id) => id.startsWith('r_');
+const EMO_FX = { y_crown: 'spin', y_gem: 'shine', y_trophy: 'bounce', y_fire: 'flicker', y_heart: 'beat', y_star: 'spin', y_bolt: 'shake', y_moon: 'float',
+  n_music: 'bounce', n_rainbow: 'float', n_dizzy: 'spin', n_cyclone: 'spin', n_sparkles: 'shine', n_bomb: 'shake', n_collision: 'beat', n_eye: 'flicker',
+  v_diamond: 'shine', v_crown: 'bounce', v_champagne: 'shake', v_moneybag: 'beat' };
+const isRare = (id) => id.startsWith('r_') || id.startsWith('v_');
 
 // Эмоция как разметка: талисман — свои SVG-наклейки, остальные — эмодзи с анимацией.
 function emoHTML(id) {
@@ -33,7 +43,8 @@ const ACH_INFO = {
 const pinHTML = (id, cls = 'pin') => (ACH_INFO[id] ? `<i class="${cls}" title="${ACH_INFO[id][1]}">${ACH_INFO[id][0]}</i>` : '');
 
 // Названия предметов-наград (для сообщений о выпадении).
-const ITEM_TITLE = { frame_rainbow: 'Рамка «Радуга»', bg_cosmos: 'Фон «Космос»', felt_marble: 'Сукно «Мрамор»', back_dragon: 'Рубашка «Дракон»', face_gold: 'Золотые карты', frame_crown: 'Рамка «Корона»' };
+const ITEM_TITLE = { frame_rainbow: 'Рамка «Радуга»', bg_cosmos: 'Фон «Космос»', felt_marble: 'Сукно «Мрамор»', back_dragon: 'Рубашка «Дракон»', face_gold: 'Золотые карты', frame_crown: 'Рамка «Корона»',
+  frame_vip: 'Рамка «VIP»', back_vip: 'Рубашка «VIP-золото»', felt_vip: 'Сукно «Бархат VIP»', bg_lux: 'Фон «Люкс»', frame_diamond: 'Рамка «Бриллиант»' };
 const rewardTitle = (r) => (r?.startsWith('emo:') ? `эмоция ${EMO_GLYPH[r.slice(4)] || ''}` : ITEM_TITLE[r] || r);
 
 // Надетая косметика — классами на body: фон меню, сукно, рубашка, лицо карт.

@@ -4,6 +4,8 @@ const SHOP_TABS = [['bg', 'Фоны'], ['felt', 'Стол'], ['back', 'Руба�
 let shopTab = 'felt';
 let shopData = null;
 const priceText = (m) => `${money(m)} $`;
+const STATUS_NAMES = ['Новичок', 'Бронза', 'Серебро', 'Золото', 'Платина', 'Бриллиант'];
+const coinsText = (n) => `${n} 🪙`;
 
 // Мини-превью предмета: те же CSS-классы, что применяются к игре.
 function previewHTML(it) {
@@ -17,15 +19,19 @@ function previewHTML(it) {
 
 async function showShop(tab = shopTab) {
   shopTab = tab;
-  setScreen(`<div class="topbar"><div class="head"><h2>Магазин</h2></div><button class="balchip" onclick="showWallet()"><i></i><span data-balance>${wallet ? `${money(wallet.balance)} $` : '— $'}</span></button></div>
+  setScreen(`<div class="topbar"><div class="head"><h2>Магазин</h2></div><div class="tb-r"><button class="coinchip" id="shopCoins"><span data-coins>${coinsText(wallet?.coins ?? 0)}</span></button><button class="balchip" onclick="showWallet()"><i></i><span data-balance>${wallet ? `${money(wallet.balance)} $` : '— $'}</span></button></div></div>
     <div class="chips flt shoptabs">${SHOP_TABS.map(([k, t]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}">${t}</button>`).join('')}</div><div id="shopBody" class="stack"><div class="muted pad">Загрузка…</div></div><div class="err" id="shopErr"></div>`, 'shop');
   screenEl.querySelectorAll('[data-st]').forEach((b) => { b.onclick = () => { sound.play('tap'); showShop(b.dataset.st); }; });
+  $('shopCoins').onclick = () => showCoins();
   try {
     shopData = await api('shop', {});
   } catch (e) {
     return void ($('shopErr').textContent = e.message);
   }
   if (screenEl.dataset.tab !== 'shop') return;
+  shopData.coins ??= wallet?.coins ?? 0;
+  if (wallet) wallet.coins = shopData.coins;
+  screenEl.querySelectorAll('[data-coins]').forEach((x) => { x.textContent = coinsText(shopData.coins); });
   paintShop();
 }
 
@@ -34,9 +40,9 @@ function paintShop() {
   const box = $('shopBody');
   if (!box) return;
   if (shopTab === 'emo') {
-    box.innerHTML = `<button class="big ghost" id="toEmoSet">Собрать свой набор эмоций</button>${d.packs.map((p) => `<div class="panel pack ${p.fx ? 'fxpack' : ''}"><div class="ph3"><h3>${esc(p.title)}</h3>${p.owned ? `<i class="own">${p.price === 0 ? 'бесплатно' : 'куплено'}</i>` : p.price == null ? `<i class="own">${p.have.length}/8 · выпадают за победы и достижения</i>` : ''}</div>
+    box.innerHTML = `<button class="big ghost" id="toEmoSet">Собрать свой набор эмоций</button>${d.packs.map((p) => `<div class="panel pack ${p.fx ? 'fxpack' : ''}"><div class="ph3"><h3>${esc(p.title)}</h3>${p.owned ? `<i class="own">${p.price === 0 ? 'бесплатно' : 'куплено'}</i>` : p.vip ? `<i class="own">👑 за статус «${STATUS_NAMES[p.vip]}»</i>` : p.price == null ? `<i class="own">${p.have.length}/8 · выпадают за победы и достижения</i>` : ''}</div>
       <div class="emogrid">${p.emotes.map((e) => `<span class="${p.have.includes(e) ? '' : 'locked'}">${emoHTML(e)}</span>`).join('')}</div>
-      ${!p.owned && p.price != null ? `<button class="big buy" data-buy="pack:${p.id}">Купить за ${priceText(p.price)}</button>` : ''}</div>`).join('')}`;
+      ${!p.owned && (p.price != null || p.coins) ? `<div class="buyrow">${p.price != null ? `<button class="big buy" data-buy="pack:${p.id}">${priceText(p.price)}</button>` : ''}${p.coins ? `<button class="big buy coins" data-buy="pack:${p.id}" data-cur="coins">${coinsText(p.coins)}</button>` : ''}</div>` : ''}</div>`).join('')}`;
     $('toEmoSet').onclick = () => showEmoSet();
   } else {
     const items = d.items.filter((i) => i.kind === shopTab);
@@ -47,9 +53,10 @@ function paintShop() {
       else if (it.owned) act = `<button class="mini add" data-eq="${it.id}">Надеть</button>`;
       else if (it.ach) act = `<span class="lock">🏆 ${esc(it.achTitle || 'достижение')}</span>`;
       else if (it.drop) act = '<span class="lock">🎁 выпадает за победы</span>';
-      else act = `<button class="mini add" data-buy="${it.id}">${priceText(it.price)}</button>`;
+      else if (it.vip) act = `<span class="lock">👑 статус «${STATUS_NAMES[it.vip]}»</span>`;
+      else act = `<div class="buyrow">${it.price ? `<button class="mini add" data-buy="${it.id}">${priceText(it.price)}</button>` : ''}${it.coins ? `<button class="mini add coins" data-buy="${it.id}" data-cur="coins">${coinsText(it.coins)}</button>` : ''}</div>`;
       return `<div class="sitem ${on ? 'on' : ''}">${previewHTML(it)}<b>${esc(it.title)}${it.fx ? ' ✨' : ''}</b>${act}</div>`;
-    }).join('')}</div><p class="note center">Покупки списываются с баланса и остаются навсегда. ✨ — с анимацией.</p>`;
+    }).join('')}</div><p class="note center">Покупки остаются навсегда. ✨ — с анимацией. 🪙 Фишки дают за партии, ежедневный бонус и достижения.</p>`;
   }
   box.querySelectorAll('[data-eq]').forEach((b) => {
     b.onclick = async () => {
@@ -66,11 +73,12 @@ function paintShop() {
   box.querySelectorAll('[data-buy]').forEach((b) => {
     b.onclick = () => {
       const id = b.dataset.buy;
+      const cur = b.dataset.cur === 'coins' ? 'coins' : 'usd';
       const it = id.startsWith('pack:') ? d.packs.find((p) => `pack:${p.id}` === id) : d.items.find((i) => i.id === id);
       const go = async (ok) => {
         if (!ok) return;
         try {
-          const r = await api('buy', { item: id });
+          const r = await api('buy', { item: id, currency: cur });
           sound.play('coin');
           sound.buzz('medium');
           await loadWallet();
@@ -83,7 +91,7 @@ function paintShop() {
           $('shopErr').textContent = e.message;
         }
       };
-      const text = `Купить «${it.title}» за ${priceText(it.price)}? Сумма спишется с баланса.`;
+      const text = cur === 'coins' ? `Купить «${it.title}» за ${coinsText(it.coins)}?` : `Купить «${it.title}» за ${priceText(it.price)}? Сумма спишется с баланса.`;
       if (tg.showConfirm) tg.showConfirm(text, go);
       else go(confirm(text));
     };
@@ -181,9 +189,13 @@ function showPrefs() {
     <div class="panel"><h3>Звук</h3><label class="sw"><input type="checkbox" id="pSfx" ${p.sfx ? 'checked' : ''}><span>Звуки игры</span></label><input type="range" class="range" id="pVol" min="0" max="1" step="0.05" value="${p.vol}">
       <label class="sw"><input type="checkbox" id="pMus" ${p.music ? 'checked' : ''}><span>Фоновая музыка</span></label><input type="range" class="range" id="pMVol" min="0" max="1" step="0.05" value="${p.musicVol}">
       <label class="sw"><input type="checkbox" id="pVib" ${p.vibro ? 'checked' : ''}><span>Вибрация</span></label><button class="mini" id="pTest">Проверить звук</button></div>
+    <div class="panel"><h3>Язык · Language</h3><div class="seg" id="pLang"><button data-v="ru" class="${LANG === 'ru' ? 'on' : ''}">Русский</button><button data-v="en" class="${LANG === 'en' ? 'on' : ''}">English</button></div></div>
     <div class="panel"><h3>Приватность</h3><label class="sw"><input type="checkbox" id="pHide" ${wallet?.topHide ? 'checked' : ''}><span>Скрывать меня из топа игроков</span></label></div>
     <div class="panel menu"><h3>Документы</h3>${LEGAL.map(([k, t]) => `<button class="row" data-doc="${k}"><span>${t}</span>${ICON.chevron}</button>`).join('')}</div>
+    <div class="panel menu" ${wallet?.cfg?.features?.bots === false ? 'hidden' : ''}><button class="row" id="pTrain"><span>Тренировка с ботом<em>без денег и статистики</em></span>${ICON.chevron}</button></div>
     <p class="note center">Durak Master · настройки звука хранятся на этом устройстве</p>`);
+  $('pTrain').onclick = () => showTraining();
+  screenEl.querySelectorAll('#pLang button').forEach((b) => { b.onclick = () => { setLang(b.dataset.v); showPrefs(); }; });
   $('sBack').onclick = () => showProfile();
   $('pSfx').onchange = () => sound.set({ sfx: $('pSfx').checked });
   $('pVol').oninput = () => sound.set({ vol: Number($('pVol').value) });
@@ -201,7 +213,7 @@ async function showDoc(name, back) {
   setScreen(`<div class="ahead"><button class="aback" id="dBack">‹</button><h2>Документ</h2><span></span></div><div class="panel doc" id="docBody"><div class="muted pad">Загрузка…</div></div>`);
   $('dBack').onclick = back;
   try {
-    const html = await (await fetch(`legal/${name}.html`, { cache: 'no-cache' })).text();
+    const html = await (await fetch(`legal/${LANG === 'en' ? 'en/' : ''}${name}.html`, { cache: 'no-cache' })).text();
     const doc = new DOMParser().parseFromString(html, 'text/html');
     doc.querySelectorAll('script, style, link').forEach((x) => x.remove());
     $('docBody').innerHTML = doc.querySelector('main')?.innerHTML || doc.body.innerHTML;
@@ -232,6 +244,7 @@ function showTermsGate(next) {
 
 // ---------- награды: достижение или редкая эмоция ----------
 function showReward(r) {
+  if (r.coins && wallet) wallet.coins = (wallet.coins || 0) + r.coins;
   const lines = [...(r.ach || []).map((a) => `<div class="rw"><i>${a.icon}</i><div><b>Достижение: ${esc(a.title)}</b>${a.reward ? `<span>Награда: ${esc(rewardTitle(a.reward))}</span>` : ''}</div></div>`),
     ...(r.drop ? [`<div class="rw rare"><i>${r.drop.startsWith('emo:') ? emoHTML(r.drop.slice(4)) : '🌈'}</i><div><b>Редкая находка!</b><span>${esc(rewardTitle(r.drop))} — теперь ваша</span></div></div>`] : [])];
   if (!lines.length) return;

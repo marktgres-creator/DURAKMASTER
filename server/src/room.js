@@ -669,6 +669,12 @@ export class Room {
 
       if (msg.type === 'chat') return await this.chat(room, user, msg.text);
       if (msg.type === 'report') return await this.reportPlayer(ws, room, user, msg);
+      if (msg.type === 'friend') { // заявка в друзья сопернику по месту за столом (id игрокам не показываем)
+        const p = room.players[msg.seat];
+        if (!Number.isInteger(msg.seat) || !p || p.bot || p.id === user.id) throw new Error('Игрока нет за столом');
+        const r = await this.bank('friendAdd', { user: { id: user.id, name: user.name, photo: user.photo || '' }, id: p.id });
+        return void ws.send(JSON.stringify({ type: 'toast', text: r.friends || r.already ? `Вы с ${p.name} теперь друзья` : `Заявка в друзья отправлена: ${p.name}` }));
+      }
       if (['start', 'ready', 'perk', 'attack', 'defend', 'transfer', 'take', 'done', 'catch'].includes(msg.type)) {
         if (room.paused) throw new Error(`Стол на паузе${room.paused.reason ? `: ${room.paused.reason}` : ''}`);
         const stop = await this.stopped();
@@ -741,6 +747,9 @@ export class Room {
       } else if (first) {
         if (!msg.opts) throw new Error('Лобби не найдено');
         room.opts = cleanRoomOpts(msg.opts);
+        const feat = (await this.live()).features || {};
+        if (room.opts.bots && feat.bots === false) throw new Error('Тренировка с ботами сейчас выключена');
+        if (feat.cheat === false) room.opts.cheat = false;
       } else if (room.opts?.bots) {
         throw new Error('Это тренировочный стол');
       } else if (room.game) {
@@ -770,8 +779,8 @@ export class Room {
   async profile(ws, room, seat) {
     const p = room.players[seat];
     if (!Number.isInteger(seat) || !p) throw new Error('Игрока нет за столом');
-    let info = { name: p.name, photo: p.photo, games: 0, wins: 0, losses: 0, draws: 0, winRate: 0, best: 0, since: null };
-    if (this.env.BANK) info = await this.bank('profile', { id: p.id }).catch(() => info);
+    let info = { name: p.name, photo: p.photo, games: 0, wins: 0, losses: 0, draws: 0, winRate: 0, best: 0, since: null, bot: !!p.bot };
+    if (this.env.BANK && !p.bot) info = await this.bank('profile', { id: p.id }).catch(() => info);
     ws.send(JSON.stringify({ type: 'profile', seat, ...info, name: info.name || p.name, photo: info.photo || p.photo }));
   }
 

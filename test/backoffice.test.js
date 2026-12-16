@@ -95,7 +95,7 @@ test('соглашение: без принятия нельзя ставить 
   await assert.rejects(p('hold', { user: U(1), amount: $(1), ref: 'r:1' }), /соглашение/);
   assert.equal((await p('termsState', { id: 1 })).accepted, false);
   const r = await p('terms', { user: U(1) });
-  assert.match(r.version, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(r.version, /^\d{4}-\d{2}-\d{2}(\.\d+)?$/);
   assert.equal((await p('termsState', { id: 1 })).accepted, true);
   assert.equal(bank.me(U(1)).terms, true);
   await p('hold', { user: U(1), amount: $(1), ref: 'r:1' });
