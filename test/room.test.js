@@ -747,3 +747,21 @@ test('жалоба на соперника из-за стола уходит в 
   await h.say(b, { type: 'chat', text: 'сам ДУРАК' });
   assert.equal(h.last(a, 'chat').msg.text, 'сам *****');
 });
+
+test('своя ставка: допустимая создаёт именно платный стол с такой ставкой, неверная отклоняется ошибкой, а не становится бесплатной', async () => {
+  for (const usd of [0.3, 1.5, 7.77, 12.34, 0.25, 500]) {
+    const h = harness(true);
+    h.give(1, 1000);
+    const a = await h.join(1, { seats: 2, stake: $$(usd) });
+    assert.equal(h.last(a, 'lobby').opts.stake, $$(usd), `стол на ${usd} $ создан со ставкой ${usd} $`);
+    assert.equal(h.money(1).held, $$(usd), 'ставка заморожена');
+  }
+  for (const bad of [$$(0.1), 255_000, $$(501), 12_345, '5', 1.5, -$$(1), NaN]) {
+    const h = harness(true);
+    h.give(1, 1000);
+    const a = await h.join(1, { seats: 2, stake: bad });
+    assert.match(h.last(a, 'error').message, /Неверная ставка/, `ставка ${String(bad)} отклонена`);
+    assert.equal(h.last(a, 'lobby'), undefined, 'стол не создан (а не создан бесплатным)');
+    assert.deepEqual(h.money(1), { balance: $$(1000), held: 0 });
+  }
+});

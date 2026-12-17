@@ -1,4 +1,3 @@
-import { validStake } from './money.js';
 // Дурак на 2–4 игрока: подкидной и переводной, колода 24/36/52. Чистая логика без сети.
 export const RANKS = '23456789TJQKA';
 export const SUITS = ['S', 'H', 'D', 'C'];
@@ -29,7 +28,7 @@ export function cleanOpts(o = {}) {
     deckSize: [24, 36, 52].includes(o.deckSize) ? o.deckSize : 36,
     transfer: o.transfer === true,
     public: o.public === true, // открытый стол виден в «Найти игру»
-    stake: validStake(o.stake) ? o.stake : 0, // ставка с каждого игрока в микро-долларах; 0 — игра без денег
+    stake: Number.isInteger(o.stake) && o.stake > 0 ? o.stake : 0, // ставка с каждого игрока в микро-долларах; 0 — игра без денег. Границы проверяет банк при заморозке ставки, чтобы неверная ставка отклонялась, а не превращалась в бесплатный стол
     cheat: o.cheat === true, // шулерный режим: можно ходить не по правилам, но соперники могут поймать
     bots: [1, 2, 3].includes(o.bots) ? o.bots : 0, // тренировка с ботами: бесплатно, вне статистики
   };

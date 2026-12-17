@@ -682,6 +682,28 @@ function prizePreview() {
   return `<div class="calc"><div class="pot"><span>Банк</span><b>${money(pot)} $</b></div>${prizes.map((a, i) => `<div><span>${i === 0 ? 'Победитель' : i === prizes.length - 1 ? 'Дурак' : `${i + 1} место`}</span><b>${money(a)} $</b></div>`).join('')}<div><span>Комиссия сервиса</span><b>${money(rake)} $</b></div></div>`;
 }
 
+// Ставка: если в поле «своя ставка» что-то введено, берём это, иначе выбранную кнопку. Неверный ввод никогда не превращаем молча в бесплатный стол.
+function readStake() {
+  const c = wallet?.cfg;
+  const raw = $('own') ? String($('own').value).replace(/[\s$]/g, '').replace(',', '.') : '';
+  if (!raw) return { ok: true, usd: form.stake, custom: false };
+  if (!/^\d+(\.\d{1,2})?$/.test(raw) || Number(raw) <= 0) return { ok: false, error: 'Введите ставку в долларах и центах, например 1.50' };
+  const usd = Math.round(Number(raw) * 100) / 100;
+  if (c && (usd * 1e6 < c.minStake || usd * 1e6 > c.maxStake)) return { ok: false, error: `Ставка от ${money(c.minStake)} до ${money(c.maxStake)} $` };
+  return { ok: true, usd, custom: true };
+}
+
+function stakeBlock() {
+  const c = wallet?.cfg;
+  return `${prizePreview()}${c && form.stake ? `<p class="note">Ваш баланс: ${money(wallet.balance)} $. Все игроки платят одинаковую ставку, ничья возвращает ставки.</p>` : ''}`;
+}
+
+// Подпись кнопки всегда говорит, какой стол будет создан.
+function paintGo() {
+  const go = $('go');
+  if (go) go.textContent = form.stake > 0 ? `Создать стол · ставка ${money(Math.round(form.stake * 1e6))} $` : 'Создать стол · бесплатно';
+}
+
 async function showSettings() {
   await loadWallet();
   const c = wallet?.cfg;
@@ -694,9 +716,10 @@ async function showSettings() {
       ${wallet?.cfg?.features?.cheat === false ? '' : `<h3>Шулерный режим</h3>${seg('cheat', [[false, 'Выкл'], [true, 'Вкл']])}`}${form.cheat ? '<p class="note">Можно ходить не по правилам. Заметили — нажмите «Поймать» и карту: пойманный шулер забирает карты со стола, ошибся с обвинением — тянете карту сами.</p>' : ''}
       <h3>Стол</h3>${seg('public', [[true, 'Открытый'], [false, 'По приглашению']])}</div>
     <div class="panel"><h3>Ставка с каждого игрока</h3>${seg('stake', stakes.map((v) => [v, v ? `${v} $` : 'Бесплатно']))}
-      ${c ? `<input class="field" id="own" inputmode="decimal" autocomplete="off" placeholder="Своя ставка, от ${money(c.minStake)} $" value="${stakes.includes(form.stake) ? '' : form.stake || ''}">` : '<p class="note">Платные столы сейчас недоступны.</p>'}
-      ${prizePreview()}${c && form.stake ? `<p class="note">Ваш баланс: ${money(wallet.balance)} $. Все игроки платят одинаковую ставку, ничья возвращает ставки.</p>` : ''}</div>
-    <button class="big" id="go">Создать стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
+      ${c ? `<input class="field" id="own" inputmode="decimal" autocomplete="off" placeholder="${form.stake && !stakes.includes(form.stake) ? `Сейчас ${money(Math.round(form.stake * 1e6))} $, введите другую` : `Своя ставка, от ${money(c.minStake)} $`}" value=""><div class="err" id="ownErr"></div>` : '<p class="note">Платные столы сейчас недоступны.</p>'}
+      <div id="prize">${stakeBlock()}</div></div>
+    <button class="big" id="go">Создать стол</button><button class="big ghost" id="back">Назад</button><div class="err" id="goErr"></div>`);
+  paintGo();
   screenEl.querySelectorAll('.seg button').forEach((b) => {
     b.onclick = () => {
       const key = b.parentElement.dataset.key;
@@ -705,19 +728,28 @@ async function showSettings() {
     };
   });
   if ($('own')) {
-    $('own').onchange = () => {
-      const v = Number(String($('own').value).replace(',', '.'));
-      form.stake = Number.isFinite(v) && v * 1e6 >= c.minStake && v * 1e6 <= c.maxStake ? Math.round(v * 100) / 100 : 0;
-      showSettings();
+    // Своя ставка применяется сразу при вводе, без ожидания потери фокуса: иначе нажатие «Создать» сразу после ввода теряло сумму.
+    $('own').oninput = () => {
+      const r = readStake();
+      $('ownErr').textContent = r.ok ? '' : r.error;
+      if (r.ok && r.custom) {
+        form.stake = r.usd;
+        screenEl.querySelectorAll('[data-key=stake] button').forEach((x) => x.classList.remove('on'));
+        $('prize').innerHTML = stakeBlock();
+        paintGo();
+      }
     };
   }
   $('back').onclick = showMenu;
   $('go').onclick = () => startCreate();
 }
 
-// Перед платным столом проверяем возраст и баланс, чтобы не отправлять игрока в заведомую ошибку.
+// Перед платным столом проверяем условия и баланс, чтобы не отправлять игрока в заведомую ошибку.
 function startCreate() {
-  const err = (t) => { document.querySelector('#screen .err').textContent = t; };
+  const err = (t) => { document.querySelector('#goErr').textContent = t; };
+  const r = readStake();
+  if (!r.ok) return err(r.error);
+  form.stake = r.usd;
   if (form.stake > 0) {
     if (!wallet?.terms) return showTermsGate(showSettings);
     if (wallet.balance < Math.round(form.stake * 1e6)) return err(`Не хватает денег на ставку: на балансе ${money(wallet.balance)} $. Пополните кошелёк.`);

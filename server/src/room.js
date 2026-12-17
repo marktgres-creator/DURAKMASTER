@@ -747,6 +747,9 @@ export class Room {
       } else if (first) {
         if (!msg.opts) throw new Error('Лобби не найдено');
         room.opts = cleanRoomOpts(msg.opts);
+        // Запрошенная ставка должна совпасть с принятой: неверную отклоняем ошибкой, а не превращаем молча в бесплатный стол.
+        const asked = msg.opts.stake;
+        if (!room.opts.bots && asked !== undefined && asked !== 0 && asked !== room.opts.stake) throw new Error('Неверная ставка: укажите сумму в долларах и центах');
         const feat = (await this.live()).features || {};
         if (room.opts.bots && feat.bots === false) throw new Error('Тренировка с ботами сейчас выключена');
         if (feat.cheat === false) room.opts.cheat = false;

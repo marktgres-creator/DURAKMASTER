@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, apply, beats, viewFor, shuffledDeck, actor, timeout, playableCards, transferCards } from '../server/src/engine.js';
+import { cleanOpts, newGame, apply, beats, viewFor, shuffledDeck, actor, timeout, playableCards, transferCards } from '../server/src/engine.js';
 
 test('колоды 24/36/52 без повторов', () => {
   for (const s of [24, 36, 52]) assert.equal(new Set(shuffledDeck(s)).size, s);
@@ -123,4 +123,12 @@ test('какие карты можно сыграть и перевести', ()
   poor.trump = 'H'; poor.attacker = 0; poor.defender = 1;
   poor.hands = [['7H'], ['7D', '8H']]; poor.table = [];
   assert.deepEqual(transferCards(apply(poor, 0, { type: 'attack', card: '7H' }), 1), [], 'у атакующего не осталось карт');
+});
+
+test('ставка в настройках стола не превращается молча в ноль: границы проверяет банк', () => {
+  assert.equal(cleanOpts({ stake: 300_000 }).stake, 300_000);
+  assert.equal(cleanOpts({ stake: 123_456_789 }).stake, 123_456_789, 'даже нестандартная сумма доходит до банка, который её отклонит');
+  assert.equal(cleanOpts({}).stake, 0);
+  assert.equal(cleanOpts({ stake: '5' }).stake, 0);
+  assert.equal(cleanOpts({ stake: -5 }).stake, 0);
 });
