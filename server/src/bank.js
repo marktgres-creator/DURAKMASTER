@@ -1,6 +1,6 @@
 // Банк: единственный Durable Object с балансами игроков. Все операции с деньгами идут через него и выполняются
 // атомарно (одна транзакция SQLite, без await внутри), поэтому баланс не уйдёт в минус и деньги не задвоятся.
-import { DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts, validSubscribe, validNotify } from './money.js';
+import { CENT, DEFAULTS, MICRO, BOOST_KINDS, boostPrices, calcFee, dailyBoostCap, fmt, splitPot, validBoosts, validPayouts, validSubscribe, validNotify } from './money.js';
 import { sendMessage, appButton } from './tg.js';
 import { backoffice, ROLES } from './backoffice.js';
 import { social } from './social.js';
@@ -335,7 +335,7 @@ export class Bank {
   hold({ user, amount, ref }) {
     const cfg = this.cfg();
     if (cfg.maintenance) fail('Платные столы закрыты на технические работы', 'maintenance');
-    if (!Number.isInteger(amount) || amount < cfg.minStake || amount > cfg.maxStake) fail('Неверная ставка', 'stake');
+    if (!Number.isInteger(amount) || amount < cfg.minStake || amount > cfg.maxStake || amount % CENT !== 0) fail(`Неверная ставка: от ${fmt(cfg.minStake)} до ${fmt(cfg.maxStake)} $, в долларах и центах`, 'stake');
     this.touch(user);
     return this.tx(() => {
       const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
