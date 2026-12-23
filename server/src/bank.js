@@ -265,7 +265,7 @@ export class Bank {
     return {
       minStake: cfg.minStake, maxStake: cfg.maxStake, payouts: cfg.payouts, maintenance: !!cfg.maintenance,
       deposit: cfg.deposit, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
-      providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled, ton: !!this.pay.ton },
+      providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled, ...Object.fromEntries(ONCHAIN.map((k) => [k, !!this.pay[k]])) },
       subscribe: cfg.subscribe, kill: cfg.kill, features: cfg.features, terms: TERMS_VERSION,
     };
   }
@@ -472,7 +472,7 @@ export class Bank {
   async deposit({ user, provider, amount }) {
     const cfg = this.cfg();
     const p = this.pay[provider];
-    if (!p || (provider !== 'ton' && !cfg.providers[provider]?.enabled)) fail('Этот способ пополнения сейчас недоступен');
+    if (!p || (!ONCHAIN.includes(provider) && !cfg.providers[provider]?.enabled)) fail('Этот способ пополнения сейчас недоступен');
     if (!Number.isInteger(amount) || amount < cfg.deposit.min || amount > cfg.deposit.max) fail(`Сумма пополнения от ${fmt(cfg.deposit.min)} до ${fmt(cfg.deposit.max)} $`);
     const u = this.touch(user);
     const why = this.blockReason(u, 'deposit');
