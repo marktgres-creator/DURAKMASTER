@@ -8,6 +8,7 @@ import { growth } from './growth.js';
 import { cups } from './cup.js';
 import { season } from './season.js';
 import { ProviderError, secretNames } from './pay.js';
+const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20']; // включаются адресом в админке
 import { secretsAdmin, SECRET_SCHEMA } from './secrets.js';
 
 import { Fail, fail } from './errors.js';
@@ -480,7 +481,7 @@ export class Bank {
     const id = `d${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const fee = calcFee(amount, cfg.deposit);
     if (fee >= amount) fail('Слишком маленькая сумма');
-    const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса Durak Master' });
+    const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса Durak Master', taken: this.all('SELECT ext_id FROM deposits WHERE provider = ? AND ts > ?', provider, Date.now() - DAY).map((r) => r.ext_id) });
     this.run('INSERT INTO deposits (id, ts, user, provider, ext_id, amount, fee, status, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, inv.extId, amount, fee, 'pending', inv.url || '');
     await this.wake(Date.now() + 20_000);
     return { id, url: inv.url, pay: inv.pay, amount, fee, credit: amount - fee };

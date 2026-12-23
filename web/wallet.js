@@ -3,7 +3,8 @@
 const money = (m) => (Math.round(m / 10000) / 100).toFixed(2);
 const toMicros = (x) => Math.round(Number(String(x).replace(',', '.')) * 1e6);
 const feeOf = (amount, c) => Math.ceil(((amount * c.feePct) / 100 + c.feeFixed) / 10000 - 1e-9) * 10000; // как на сервере: вверх до цента
-const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket', ton: 'Ончейн · USDT TON' };
+const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket', ton: 'USDT TON', toncoin: 'TON', trc20: 'USDT TRC20', erc20: 'USDT ERC20' };
+const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20'];
 let wallet = null; // последний ответ /api/me
 
 async function api(path, body) {
@@ -117,13 +118,13 @@ async function showWallet(notice = '') {
 function providerSeg(selected) {
   const on = Object.entries(wallet.cfg.providers).filter(([, v]) => v).map(([k]) => k);
   if (!on.length) return '<div class="muted pad">Способы оплаты пока недоступны</div>';
-  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => k !== 'ton' || (window.payMode === 'deposit' && wallet.cfg.providers.ton)).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
+  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => !ONCHAIN.includes(k) || (window.payMode === 'deposit' && wallet.cfg.providers[k])).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
 }
 
 function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = 'min' }) {
   const c = wallet.cfg[cfgKey];
   window.payMode = cfgKey;
-  let provider = Object.entries(wallet.cfg.providers).find(([k, v]) => v && (k !== 'ton' || cfgKey === 'deposit'))?.[0];
+  let provider = Object.entries(wallet.cfg.providers).find(([k, v]) => v && (!ONCHAIN.includes(k) || cfgKey === 'deposit'))?.[0];
   setScreen(`<div class="head"><h2>${title}</h2></div><div class="panel"><h3>Способ</h3>${providerSeg(provider)}
     <h3>Сумма, $</h3><input class="field" id="amt" inputmode="decimal" autocomplete="off" placeholder="от ${money(c[minKey])}">
     <div class="chips pick">${presets.map((p) => `<button data-p="${p}">${p}</button>`).join('')}</div><div class="calc" id="calc"></div></div>
@@ -160,7 +161,7 @@ async function showDeposit() {
     hint: 'Оплата проходит в выбранном кошельке в USDT. Сервис удерживает указанную комиссию; зачисление происходит автоматически после подтверждения платежа кошельком.',
     onSubmit: async (provider, amount) => {
       const d = await api('deposit', { provider, amount: amount / 1e6 });
-      try { openPay(d.url); } catch { /* ссылку можно открыть кнопкой на следующем экране */ }
+      try { if (d.url) openPay(d.url); } catch { /* ссылку можно открыть кнопкой на следующем экране */ }
       waitDeposit(d);
     },
   });
@@ -169,9 +170,9 @@ async function showDeposit() {
 function waitDeposit(d) {
   setScreen(`<div class="head"><h2>Ждём оплату</h2><p class="muted">Оплатите счёт в кошельке. Баланс пополнится автоматически, обычно за несколько секунд.</p></div>
     <div class="panel center"><div class="bignum">${money(d.amount)} $</div><div class="muted">на баланс придёт ${money(d.credit)} $</div></div>
-    ${d.pay ? `<div class="panel"><p class="note">Отправьте <b>USDT в сети TON</b> ровно с этим комментарием. Без комментария или в другой сети деньги не зачислятся автоматически.</p><p class="note">Адрес</p><p style="user-select:all;word-break:break-all">${esc(d.pay.address)}</p><p class="note">Комментарий</p><p style="user-select:all">${esc(d.pay.memo)}</p></div>` : ''}
-    <button class="big" id="again">Открыть счёт ещё раз</button><button class="big ghost" id="later">Вернуться в кошелёк</button>`);
-  $('again').onclick = () => openPay(d.url);
+    ${d.pay ? `<div class="panel"><p class="note"><b>${esc(d.pay.network)}</b>. Отправьте ровно указанную сумму, она должна дойти полностью (комиссию биржи добавьте сверху). Другая сеть или монета не зачислятся.</p>${[['Сумма', d.pay.amount || `${money(d.amount)} USDT`], ['Адрес', d.pay.address], ['Комментарий (обязательно)', d.pay.memo]].filter(([, v]) => v).map(([k, v]) => `<p class="note">${k}</p><p style="user-select:all;word-break:break-all">${esc(v)}</p>`).join('')}</div>` : ''}
+    ${d.url ? '<button class="big" id="again">Открыть счёт ещё раз</button>' : ''}<button class="big ghost" id="later">Вернуться в кошелёк</button>`);
+  if (d.url) $('again').onclick = () => openPay(d.url);
   $('later').onclick = () => { clearInterval(window.depTimer); showWallet(); };
   clearInterval(window.depTimer);
   let tries = 0;
