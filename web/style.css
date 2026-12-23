@@ -991,3 +991,35 @@ details summary { cursor: pointer; margin: 8px 0 4px; color: #cfe0f5; font-weigh
 .row span > .badge { align-self: flex-start; margin: 2px 0 0; min-width: 18px; width: auto; }
 .rvtable { gap: 16px; }
 .rvpair .mc + .mc { margin-left: -6px; }
+
+/* ---------- тёмная тема: графит и зелёный ---------- */
+:root { --gold1: #5ed58a; --gold2: #35b366; --gold-edge: #1f7a43; --glass: #17181ceb; --line: #ffffff12; --muted: #ffffff80; --good: #35c46a;
+  --suits: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='320' fill='%23fff' fill-opacity='.028' font-size='64'%3E%3Ctext x='20' y='80'%3E%E2%99%A0%EF%B8%8E%3C/text%3E%3Ctext x='170' y='140'%3E%E2%99%A6%EF%B8%8E%3C/text%3E%3Ctext x='70' y='240'%3E%E2%99%A3%EF%B8%8E%3C/text%3E%3Ctext x='190' y='300'%3E%E2%99%A5%EF%B8%8E%3C/text%3E%3C/svg%3E"); }
+body { background: #0d0e11; }
+.bg_ocean { --bg-bg: var(--suits), radial-gradient(ellipse at 50% 20%, #17181d, #0d0e11 70%); }
+.felt_blue { --felt-bg: var(--suits), radial-gradient(ellipse at 50% 42%, #1c1d22, #0f1013 75%); }
+.back_green { --back-bg: repeating-conic-gradient(#2b2d33 0 25%, #191a1f 0 50%) 0 0 / 9px 9px; --back-edge: #b9bbc2; }
+#board::after { display: none; }
+#screen h1, .head h2 { font-family: system-ui, sans-serif; text-shadow: none; }
+.face { background: linear-gradient(#f7f7f9, #dedfe3); box-shadow: 0 6px 14px #0009; }
+.face::after { display: none; }
+.corner, .court { font-family: system-ui, sans-serif; }
+.panel, .tile, .tabs, .balchip, .iconbtn, .coinchip, .slot { background: var(--glass); box-shadow: inset 0 0 0 1px var(--line), 0 6px 16px #0006; }
+.tile svg, .iconbtn svg { stroke: var(--good); }
+.coinchip { color: #fff; }
+.balchip i { background: var(--good); box-shadow: none; }
+.big, .action, .mini.add, .seg button.on, .tabs button.on, .big.cta { color: #07200f; background: linear-gradient(#5ed58a, #35b366); box-shadow: 0 8px 18px #0007; }
+.big:active:not(:disabled), .action:active { transform: scale(.98); box-shadow: 0 4px 10px #0007; }
+.big.ghost, .mini, .seg button { color: #fff; background: #1d1f24; box-shadow: inset 0 0 0 1px var(--line); }
+.mini.add, .seg button.on { color: #07200f; background: linear-gradient(#5ed58a, #35b366); }
+#status, #hint, #deckCount { background: #15161aeb; box-shadow: inset 0 0 0 1px var(--line), 0 6px 16px #0008; }
+#status::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--good); }
+#status:empty { display: none; }
+#bar { background: #121317f2; border-top: 1px solid var(--line); box-shadow: none; }
+.tool, .tool.top, .exit, .perk { color: #c9cbd3; background: #17181d; box-shadow: inset 0 0 0 1px var(--line); }
+#nav { background: #101115; border-top: 1px solid var(--line); }
+#nav button.on { color: var(--good); background: #35c46a14; }
+#nav .badge { box-shadow: 0 0 0 2px #101115; }
+#chatSheet { background: #141519; }
+.li .dot { box-shadow: 0 0 0 2px #17181c; }
+.li span.quote, .li .quote { border-left-color: var(--good); }
