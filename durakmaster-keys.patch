@@ -1,0 +1,455 @@
+diff --git a/server/src/backoffice.js b/server/src/backoffice.js
+index 4115d35..eafe31c 100644
+--- a/server/src/backoffice.js
++++ b/server/src/backoffice.js
+@@ -60,7 +60,7 @@ export const OP_ROLE = {
+   'a.complaints': ['support', 'moderation'], 'a.complaintResolve': ['support', 'moderation'], 'a.ticketAssign': 'support',
+   'a.chart': null, 'a.cups': 'tables', 'a.cupCreate': 'tables', 'a.cupCancel': 'tables', 'a.cup': 'tables', 'a.replay': ['tables', 'moderation'], 'a.refs': 'money', 'a.tickets': 'support', 'a.ticket': 'support', 'a.ticketReply': 'support', 'a.ticketClose': 'support',
+   'a.promos': 'money', 'a.promoCreate': 'money', 'a.promoToggle': 'money', 'a.pnl': 'money', 'a.dash': null, 'a.boostEcon': 'money', 'a.games': ['tables', 'moderation'], 'a.rng': 'tables',
+-  'a.recon': 'money', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
++  'a.recon': 'money', 'a.secrets': 'owner', 'a.secretSet': 'owner', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
+ };
+ 
+ const json = (x) => JSON.stringify(x ?? null);
+@@ -101,7 +101,7 @@ export const backoffice = {
+   },
+ 
+   // ---- код подтверждения из бота для опасных операций ----
+-  async needCode(actor, op, code) {
++  async needCode(actor, op, code, env = this.env) {
+     const id = Number(actor?.id || 0);
+     if (!id) fail('Нет оператора');
+     const row = this.one('SELECT * FROM codes WHERE actor = ? AND op = ?', id, op);
+@@ -118,7 +118,7 @@ export const backoffice = {
+     const digits = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+     this.run('INSERT INTO codes (actor, op, hash, expires, tries) VALUES (?, ?, ?, ?, 0) ON CONFLICT(actor, op) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0',
+       id, op, await sha256hex(`${id}:${op}:${digits}`), Date.now() + 5 * 60_000);
+-    const r = await sendMessage(this.env, id, `🔐 Код подтверждения: ${digits}\nДействует 5 минут. Если это не вы — срочно включите «пауза всего» и смените доступы.`);
++    const r = await sendMessage(env, id, `🔐 Код подтверждения: ${digits}\nДействует 5 минут. Если это не вы — срочно включите «пауза всего» и смените доступы.`);
+     if (!r.ok) fail(`Не удалось отправить код в бота: ${r.description || 'ошибка'}. Напишите боту /start`);
+     fail('Мы прислали код в бота — введите его', 'need_code');
+   },
+@@ -688,7 +688,7 @@ export const backoffice = {
+ 
+   // Резервная копия всей базы (или выбранной таблицы) — файлом владельцу в бота.
+   async exportData({ actor, table = '' }) {
+-    const tables = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'codes'").map((r) => r.name);
++    const tables = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('codes', 'secrets')").map((r) => r.name);
+     const pick = table ? tables.filter((t) => t === table) : tables;
+     if (!pick.length) fail('Нет такой таблицы');
+     const data = { exported: new Date().toISOString(), tables: {} };
+diff --git a/server/src/bank.js b/server/src/bank.js
+index eaffb6d..d71d3cf 100644
+--- a/server/src/bank.js
++++ b/server/src/bank.js
+@@ -7,7 +7,8 @@ import { social } from './social.js';
+ import { growth } from './growth.js';
+ import { cups } from './cup.js';
+ import { season } from './season.js';
+-import { makeProviders, ProviderError, secretNames } from './pay.js';
++import { ProviderError, secretNames } from './pay.js';
++import { secretsAdmin, SECRET_SCHEMA } from './secrets.js';
+ 
+ import { Fail, fail } from './errors.js';
+ 
+@@ -48,6 +49,7 @@ const merge = (base, patch) => {
+ export class Bank {
+   constructor(ctx, env) {
+     this.ctx = ctx;
++    this.baseEnv = env;
+     this.env = env;
+     for (const q of SCHEMA) ctx.storage.sql.exec(q);
+     this.boInit();
+@@ -55,9 +57,8 @@ export class Bank {
+     this.cupInit();
+     this.seasonInit();
+     this.growthInit();
+-    const store = { get: (k) => this.setting(k), set: (k, v) => this.setSetting(k, v) };
+-    this.pay = makeProviders(env, { store, log: (p, op, ok, info) => this.plog(p, op, ok, info) });
+-    this.walletCache = null;
++    ctx.storage.sql.exec(SECRET_SCHEMA);
++    this.applySecrets();
+   }
+ 
+   // ---- доступ к базе ----
+@@ -122,6 +123,7 @@ export class Bank {
+ 
+   // ---- вход: JSON-запросы от комнат и от Worker ----
+   async fetch(request) {
++    if (request.url === 'https://bank/secrets') return Response.json({ secrets: this.storedSecrets() });
+     let body;
+     try {
+       body = await request.json();
+@@ -195,6 +197,8 @@ export class Bank {
+       case 'cancelGame': return this.cancelGame(b);
+       case 'auditTable': this.audit(b.actor, `table.${b.action}`, b.id, null, { ok: !!b.ok }, b.reason); return { ok: true };
+       case 'gate': return this.gate(b.user);
++      case 'a.secrets': return this.secretList(b);
++      case 'a.secretSet': return this.secretSet(b);
+       case 'a.summary': return this.summary();
+       case 'a.users': return this.users(b);
+       case 'a.user': return this.userDetail(b.id);
+@@ -985,4 +989,4 @@ export class Bank {
+   }
+ }
+ 
+-Object.assign(Bank.prototype, backoffice, social, growth, cups, season);
++Object.assign(Bank.prototype, backoffice, social, growth, cups, season, secretsAdmin);
+diff --git a/server/src/hall.js b/server/src/hall.js
+index cb9e6c9..a4a2d5c 100644
+--- a/server/src/hall.js
++++ b/server/src/hall.js
+@@ -2,6 +2,7 @@
+ // Telegram-идентификаторы другим игрокам не отдаём; владелец модерирует по номеру сообщения.
+ import { verifyInitData } from './auth.js';
+ import { missingChannels, maskBad } from './tg.js';
++import { liveEnv } from './secrets.js';
+ 
+ export const HALL_KEEP = 100; // сколько последних сообщений помним
+ export const HALL_MAX = 300; // длина сообщения
+@@ -11,6 +12,7 @@ const LINK = /(https?:\/\/|www\.|t\.me\/|telegram\.me\/|@[a-z0-9_]{4,})/i;
+ export class Hall {
+   constructor(ctx, env) {
+     this.ctx = ctx;
++    this.baseEnv = env;
+     this.env = env;
+     this.last = new Map();
+     this.queue = Promise.resolve();
+@@ -73,7 +75,10 @@ export class Hall {
+   }
+ 
+   webSocketMessage(ws, raw) {
+-    return this.lock(() => this.handle(ws, raw));
++    return this.lock(async () => {
++      this.env = await liveEnv(this.baseEnv);
++      return this.handle(ws, raw);
++    });
+   }
+ 
+   webSocketClose(ws) {
+diff --git a/server/src/index.js b/server/src/index.js
+index 8519080..cf312b7 100644
+--- a/server/src/index.js
++++ b/server/src/index.js
+@@ -7,6 +7,7 @@ import { missingChannels, probeChannel, normChannel, tgCall, tgFile } from './tg
+ import { ROLES, OP_ROLE } from './backoffice.js';
+ import { verifyInitData } from './auth.js';
+ import { MICRO } from './money.js';
++import { liveEnv } from './secrets.js';
+ 
+ const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-init-data' };
+ const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+@@ -33,8 +34,10 @@ async function needSub(env, user, subscribe, fresh = false) {
+ 
+ // Имя бота — для кнопки «Поддержка» (запоминаем на время жизни Worker).
+ let botName = null;
++let botToken = null;
+ async function botUsername(env) {
+-  if (botName !== null) return botName;
++  if (botName !== null && botToken === env.BOT_TOKEN) return botName;
++  botToken = env.BOT_TOKEN;
+   const r = await tgCall(env, 'getMe', {});
+   botName = r.ok ? r.result.username || '' : '';
+   return botName;
+@@ -56,6 +59,7 @@ const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === n
+ 
+ // Админские пути → операции банка (+ перевод сумм из долларов в микродоллары).
+ const ADMIN = {
++  secrets: ['a.secrets'], 'secrets/set': ['a.secretSet', (b) => ({ name: String(b.name || ''), value: String(b.value || '') })],
+   summary: ['a.summary'], badges: ['a.badges'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
+   withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || '') })],
+   settings: ['a.settings'], ban: ['a.ban', (b) => ({ id: Number(b.id), banned: !!b.banned })], probe: ['a.probe'], plog: ['a.plog'], credit: ['a.credit', (b) => ({ id: String(b.id) })],
+@@ -185,11 +189,12 @@ async function api(request, env, url) {
+   if (!allowed(staff, OP_ROLE[op] ?? null)) return deny();
+   const args = prep ? prep(body) : { ...body };
+   if (op === 'a.settings' && !staff.owner && body.patch && 'operators' in body.patch) return json({ error: 'Операторов меняет только владелец' }, 403);
+-  return rpc(env, { ...args, op, admin: true, actor, code: body.code ? String(body.code) : undefined });
++  return rpc(env, { ...args, op, admin: true, actor, origin: url.origin, code: body.code ? String(body.code) : undefined });
+ }
+ 
+ export default {
+-  async fetch(request, env) {
++  async fetch(request, baseEnv) {
++    const env = await liveEnv(baseEnv);
+     const url = new URL(request.url);
+     if (url.pathname.startsWith('/api/')) return api(request, env, url);
+     // Уведомления кошельков: только повод проверить счёт через API, поэтому подделка webhook ничего не зачисляет.
+diff --git a/server/src/room.js b/server/src/room.js
+index 52856d9..4eeb184 100644
+--- a/server/src/room.js
++++ b/server/src/room.js
+@@ -4,6 +4,7 @@ import { missingChannels, sendMessage, appButton, maskBad } from './tg.js';
+ import { fairDeck, newSeed, sha256hex } from './fair.js';
+ import { FREE_EMOTES } from './shop.js';
+ import { fmt } from './money.js';
++import { liveEnv } from './secrets.js';
+ 
+ // В соединении храним только самое нужное: у вложения WebSocket предел 2 КБ.
+ const slim = (u) => ({ id: u.id, name: u.name, photo: u.photo || '', lang: u.lang === 'en' ? 'en' : 'ru' });
+@@ -48,6 +49,7 @@ const COOLDOWN = { chat: 700, react: 120 }; // реакциями можно с
+ export class Room {
+   constructor(ctx, env) {
+     this.ctx = ctx;
++    this.baseEnv = env;
+     this.env = env;
+     this.last = new Map(); // когда игрок в последний раз писал в чат / слал реакцию
+     this.roomId = null; // имя комнаты из адреса; нужно для списка открытых столов
+@@ -55,6 +57,7 @@ export class Room {
+   }
+ 
+   async fetch(request) {
++    this.env = await liveEnv(this.baseEnv);
+     const path = new URL(request.url).pathname;
+     if (path === '/__admin' && request.method === 'POST') { // только из Worker после проверки прав
+       const body = await request.json().catch(() => ({}));
+@@ -591,7 +594,10 @@ export class Room {
+   }
+ 
+   alarm() {
+-    return this.lock(() => this.tick());
++    return this.lock(async () => {
++      this.env = await liveEnv(this.baseEnv);
++      return this.tick();
++    });
+   }
+ 
+   async tick() {
+@@ -650,7 +656,10 @@ export class Room {
+   }
+ 
+   webSocketMessage(ws, raw) {
+-    return this.lock(() => this.handle(ws, raw));
++    return this.lock(async () => {
++      this.env = await liveEnv(this.baseEnv);
++      return this.handle(ws, raw);
++    });
+   }
+ 
+   async handle(ws, raw) {
+diff --git a/server/src/secrets.js b/server/src/secrets.js
+new file mode 100644
+index 0000000..b593e16
+--- /dev/null
++++ b/server/src/secrets.js
+@@ -0,0 +1,120 @@
++// Ключи, которые владелец меняет из админки. Значение из админки перекрывает секрет Cloudflare.
++// Лежат в отдельной таблице банка: не уходят в браузер, в резервную копию и в журнал.
++import { fail } from './errors.js';
++import { makeProviders, findToken } from './pay.js';
++import { tgCall } from './tg.js';
++import { webhookSecret } from './bot.js';
++
++export const SECRET_FIELDS = {
++  BOT_TOKEN: { title: 'Токен Telegram-бота', re: /^\d{5,}:[A-Za-z0-9_-]{30,}$/ },
++  CRYPTOBOT_TOKEN: { title: 'CryptoBot: токен Crypto Pay', re: /^\S{10,200}$/, wallet: 'cryptobot' },
++  XROCKET_TOKEN: { title: 'xRocket: API-ключ', re: /^\S{10,200}$/, wallet: 'xrocket' },
++  XROCKET_WEBHOOK_SECRET: { title: 'xRocket: секрет вебхуков', re: /^\S{6,200}$/ },
++  APP_URL: { title: 'Адрес мини-приложения', re: /^https:\/\/\S{4,200}$/, open: true },
++};
++
++// IGNORE_STORED_SECRETS=1 в панели Cloudflare — аварийный выход, если сохранённый ключ перестал работать.
++export function overlay(base, stored) {
++  if (base.IGNORE_STORED_SECRETS === '1') return base;
++  const known = Object.entries(stored || {}).filter(([k, v]) => SECRET_FIELDS[k] && v);
++  return known.length ? { ...base, ...Object.fromEntries(known) } : base;
++}
++
++// Для Worker и комнат: спрашиваем у банка не чаще раза в 10 секунд.
++const cache = new WeakMap();
++export async function liveEnv(base) {
++  if (!base.BANK) return base;
++  const hit = cache.get(base);
++  if (hit && Date.now() - hit.at < 10_000) return hit.env;
++  let env = hit?.env || base;
++  try {
++    // путь /secrets доступен только изнутри: внешние запросы в банк идут через Worker, а он такой путь не вызывает
++    const res = await base.BANK.get(base.BANK.idFromName('main')).fetch('https://bank/secrets');
++    const { secrets } = await res.json();
++    if (secrets) env = overlay(base, secrets);
++  } catch {
++    // банк не ответил — работаем с тем, что было
++  }
++  cache.set(base, { at: Date.now(), env });
++  return env;
++}
++
++export const SECRET_SCHEMA = 'CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL, ts INTEGER NOT NULL)';
++
++// Методы банка.
++export const secretsAdmin = {
++  storedSecrets() {
++    return Object.fromEntries(this.all('SELECT name, value FROM secrets').map((r) => [r.name, r.value]));
++  },
++
++  applySecrets() {
++    this.env = overlay(this.baseEnv, this.storedSecrets());
++    const store = { get: (k) => this.setting(k), set: (k, v) => this.setSetting(k, v) };
++    this.pay = makeProviders(this.env, { store, log: (p, op, ok, info) => this.plog(p, op, ok, info) });
++    this.walletCache = null;
++  },
++
++  secretList({ actor }) {
++    if (!actor?.roles?.includes('owner')) fail('Только для владельца');
++    const stored = this.storedSecrets();
++    return {
++      ignored: this.baseEnv.IGNORE_STORED_SECRETS === '1',
++      items: Object.entries(SECRET_FIELDS).map(([name, f]) => {
++        const value = this.env[name] || '';
++        return { name, title: f.title, set: !!value, source: stored[name] ? 'admin' : value ? 'cloudflare' : '', hint: !value ? '' : f.open ? value : `…${value.slice(-4)}` };
++      }),
++    };
++  },
++
++  // Пустое value — убрать значение из админки и вернуться к секрету Cloudflare.
++  async secretSet({ name, value = '', actor, code, origin }) {
++    if (!actor?.roles?.includes('owner')) fail('Только для владельца');
++    const f = SECRET_FIELDS[name];
++    if (!f) fail('Неизвестный параметр');
++    const v = String(value).trim();
++    if (v && !f.re.test(v)) fail(`${f.title}: неверный формат`);
++    if (!v && !this.storedSecrets()[name]) fail('Из админки это значение не задавалось');
++    const next = v || this.baseEnv[name] || '';
++
++    if (f.wallet) { // чужие незавершённые операции нельзя переносить в другое приложение: выплата могла бы уйти дважды
++      if (this.one("SELECT 1 AS x FROM withdrawals WHERE provider = ? AND status = 'processing'", f.wallet)) fail('Есть выводы в обработке через этот кошелёк: сначала завершите их');
++      const since = Date.now() - 3_600_000;
++      if (this.one("SELECT 1 AS x FROM deposits WHERE provider = ? AND status = 'pending' AND ts > ?", f.wallet, since)
++        || this.one("SELECT 1 AS x FROM topups WHERE provider = ? AND status = 'pending' AND ts > ?", f.wallet, since)) {
++        fail('Есть неоплаченные счета моложе часа: выключите кошелёк в «Настройках» и подождите, пока они истекут');
++      }
++    }
++
++    // Проверяем новое значение до сохранения.
++    if (name === 'BOT_TOKEN') {
++      if (!next) fail('Без токена бота админка не откроется');
++      const me = await tgCall({ BOT_TOKEN: next }, 'getMe', {});
++      if (!me.ok) fail(`Telegram не принял токен: ${me.description || 'ошибка'}`);
++    } else if (f.wallet && v) {
++      // чистое окружение: иначе findToken мог бы подхватить другой токен
++      const probe = makeProviders({ [name]: v, CRYPTOBOT_API: this.env.CRYPTOBOT_API, XROCKET_API: this.env.XROCKET_API, XROCKET_LEGACY_API: this.env.XROCKET_LEGACY_API, XROCKET_MODE: this.env.XROCKET_MODE }, {})[f.wallet];
++      try {
++        await probe.balances();
++      } catch (e) {
++        fail(`Кошелёк не принял ключ: ${String(e.message).slice(0, 160)}`);
++      }
++    }
++
++    // при смене бота код присылает новый бот: заодно проверяется, что он сможет писать владельцу
++    await this.needCode(actor, 'a.secretSet', code, name === 'BOT_TOKEN' ? { BOT_TOKEN: next } : this.env);
++
++    if (name === 'BOT_TOKEN') {
++      const env = { BOT_TOKEN: next };
++      const hook = await tgCall(env, 'setWebhook', { url: `${origin}/bot`, secret_token: await webhookSecret(next), allowed_updates: ['message', 'callback_query'] });
++      if (!hook.ok) fail(`Не удалось подключить webhook: ${hook.description || 'ошибка'}`);
++      await tgCall(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Открыть игру' }] });
++    }
++
++    if (v) this.run('INSERT INTO secrets (name, value, ts) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, ts = excluded.ts', name, v, Date.now());
++    else this.run('DELETE FROM secrets WHERE name = ?', name);
++    this.applySecrets();
++    this.audit(actor, v ? 'secret.set' : 'secret.reset', name, null, null);
++    if (name !== 'BOT_TOKEN') this.tellOwner(`🔑 Изменено: ${f.title} (${actor.name || ''})`);
++    return { ok: true };
++  },
++};
+diff --git a/test/secrets.test.js b/test/secrets.test.js
+new file mode 100644
+index 0000000..5e2227e
+--- /dev/null
++++ b/test/secrets.test.js
+@@ -0,0 +1,53 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { DatabaseSync } from 'node:sqlite';
++import { Bank } from '../server/src/bank.js';
++import { liveEnv } from '../server/src/secrets.js';
++import { setTgFetch } from '../server/src/tg.js';
++
++const OLD = '111111:' + 'a'.repeat(35);
++const NEW = '222222:' + 'b'.repeat(35);
++const owner = { id: 999, name: 'o', roles: ['owner'] };
++
++function makeBank() {
++  const db = new DatabaseSync(':memory:');
++  const storage = {
++    sql: { exec(q, ...b) { const st = db.prepare(q); const rows = /^\s*(select|with)/i.test(q) ? st.all(...b) : (st.run(...b), []); return { toArray: () => rows }; } },
++    transactionSync(fn) { return fn(); }, setAlarm() {}, getAlarm() { return null; },
++  };
++  const bank = new Bank({ storage }, { PAY_MOCK: '1', ADMIN_ID: '999', BOT_TOKEN: OLD });
++  const p = (op, args = {}) => bank.rpc({ op, admin: true, actor: owner, origin: 'https://w.example', ...args });
++  return { bank, p };
++}
++
++test('смена токена бота: только владелец, с кодом из нового бота, значение не раскрывается', async () => {
++  const calls = [];
++  let code = '';
++  setTgFetch(async (url, init) => {
++    calls.push(url);
++    const text = JSON.parse(init.body || '{}').text || '';
++    code = text.match(/\d{6}/)?.[0] || code;
++    return Response.json({ ok: true, result: {} });
++  });
++  const { bank, p } = makeBank();
++  await assert.rejects(p('a.secretSet', { name: 'BOT_TOKEN', value: NEW, actor: { id: 5, roles: ['settings'] } }), /владельца/);
++  await assert.rejects(p('a.secretSet', { name: 'BOT_TOKEN', value: 'мусор' }), /формат/);
++  await assert.rejects(p('a.secretSet', { name: 'BOT_TOKEN', value: NEW }), (e) => e.code === 'need_code');
++  assert.ok(calls.at(-1).includes(`bot${NEW}/sendMessage`));
++  assert.equal(bank.env.BOT_TOKEN, OLD);
++  await p('a.secretSet', { name: 'BOT_TOKEN', value: NEW, code });
++  assert.equal(bank.env.BOT_TOKEN, NEW);
++  assert.ok(calls.some((u) => u.includes(`bot${NEW}/setWebhook`)));
++  const list = await p('a.secrets');
++  assert.ok(!JSON.stringify(list).includes(NEW));
++  assert.ok(!JSON.stringify(bank.all('SELECT * FROM audit')).includes(NEW));
++
++  const env = await liveEnv({ BOT_TOKEN: OLD, BANK: { idFromName: () => 'main', get: () => ({ fetch: (url, init) => bank.fetch(new Request(url, init)) }) } });
++  assert.equal(env.BOT_TOKEN, NEW);
++});
++
++test('ключ кошелька не меняется, пока есть вывод в обработке', async () => {
++  const { bank, p } = makeBank();
++  bank.run("INSERT INTO withdrawals (id, ts, user, provider, amount, fee, status) VALUES ('w1', ?, 1, 'cryptobot', 1, 0, 'processing')", Date.now());
++  await assert.rejects(p('a.secretSet', { name: 'CRYPTOBOT_TOKEN', value: 'x'.repeat(20) }), /в обработке/);
++});
+diff --git a/web/admin.js b/web/admin.js
+index 7117620..f854e0a 100644
+--- a/web/admin.js
++++ b/web/admin.js
+@@ -16,7 +16,7 @@ const SECTIONS = [
+   ['Игры', [['tables', 'Столы · наблюдение', '🃏', ['tables', 'moderation']], ['cups', 'Турниры', '🏆', 'tables'], ['games', 'Партии', '📜', ['tables', 'moderation']], ['rng', 'Честность', '🔒', 'tables']]],
+   ['Безопасность', [['fraud', 'Антифрод', '🛡️', 'players', 'alerts'], ['audit', 'Журнал', '🧾', 'settings']]],
+   ['Связь', [['chan', 'Каналы', '📢', 'settings'], ['bc', 'Рассылка', '✉️', 'settings']]],
+-  ['Система', [['set', 'Настройки', '⚙️', 'settings'], ['ops', 'Операторы', '🧑‍💼', 'owner'], ['data', 'Данные', '🗄️', 'owner']]],
++  ['Система', [['set', 'Настройки', '⚙️', 'settings'], ['ops', 'Операторы', '🧑‍💼', 'owner'], ['keys', 'Ключи и бот', '🔑', 'owner'], ['data', 'Данные', '🗄️', 'owner']]],
+ ];
+ const SCREENS = {};
+ const TITLES = Object.fromEntries(SECTIONS.flatMap(([, items]) => items.map(([k, t]) => [k, t])));
+@@ -752,6 +752,28 @@ SCREENS.set = async () => {
+   };
+ };
+ 
++// ---------- ключи и бот ----------
++SCREENS.keys = async () => {
++  const { items, ignored } = await adminApi('secrets');
++  const from = { admin: 'задано в админке', cloudflare: 'из Cloudflare', '': 'не задано' };
++  body(`<div class="panel"><p class="note">Значение проверяется перед сохранением, для изменения нужен код из бота. Сохранённые ключи целиком не показываются. Изменения расходятся по серверу примерно за 10 секунд.</p>
++    <p class="note">Перед сменой бота откройте нового и нажмите Start. После смены заходите в игру только через него; игрокам тоже нужно нажать Start, а в каналах добавить его администратором.</p>${ignored ? '<div class="err">Включён IGNORE_STORED_SECRETS: значения из админки сейчас не действуют.</div>' : ''}</div>
++    ${items.map((i) => `<div class="panel"><h3>${esc(i.title)}</h3><p class="note">${from[i.source]}${i.hint ? ` · ${esc(i.hint)}` : ''}</p>
++      <input class="field" data-key="${i.name}" type="${i.name === 'APP_URL' ? 'url' : 'password'}" autocomplete="new-password" placeholder="Новое значение">
++      <button class="big" data-save="${i.name}">Сохранить</button>${i.source === 'admin' ? `<button class="mini danger" data-reset="${i.name}">Вернуть значение из Cloudflare</button>` : ''}</div>`).join('')}
++    <div id="keyMsg"></div>`);
++  const send = async (name, value) => {
++    try {
++      await adminApi('secrets/set', { name, value });
++      if (name === 'BOT_TOKEN') return body('<div class="panel"><p class="note ok">Бот заменён. Закройте приложение и откройте его через нового бота.</p></div>');
++      await SCREENS.keys();
++      say('keyMsg', 'Сохранено');
++    } catch (e) { say('keyMsg', e.message, true); }
++  };
++  on('[data-save]', (d) => { const value = document.querySelector(`[data-key="${d.save}"]`).value.trim(); if (!value) return say('keyMsg', 'Введите значение', true); if (confirm('Заменить значение?')) send(d.save, value); });
++  on('[data-reset]', (d) => confirm('Вернуть значение из Cloudflare?') && send(d.reset, ''));
++};
++
+ // ---------- операторы ----------
+ const ROLE_NAME = { money: 'Деньги', withdrawals: 'Выводы', players: 'Игроки', tables: 'Столы и турниры', support: 'Поддержка', settings: 'Настройки', moderation: 'Модерация (чаты, жалобы, мягкие санкции, наблюдение)' };
+ const PRESETS = [['Модератор', ['moderation']], ['Саппорт', ['support', 'moderation']], ['Финансист', ['money', 'withdrawals']], ['Администратор', ['money', 'withdrawals', 'players', 'tables', 'support', 'settings', 'moderation']]];
