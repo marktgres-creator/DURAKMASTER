@@ -7,6 +7,7 @@ import { missingChannels, probeChannel, normChannel, tgCall, tgFile } from './tg
 import { ROLES, OP_ROLE } from './backoffice.js';
 import { verifyInitData } from './auth.js';
 import { MICRO } from './money.js';
+import { liveEnv } from './secrets.js';
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-init-data' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -33,8 +34,10 @@ async function needSub(env, user, subscribe, fresh = false) {
 
 // Имя бота — для кнопки «Поддержка» (запоминаем на время жизни Worker).
 let botName = null;
+let botToken = null;
 async function botUsername(env) {
-  if (botName !== null) return botName;
+  if (botName !== null && botToken === env.BOT_TOKEN) return botName;
+  botToken = env.BOT_TOKEN;
   const r = await tgCall(env, 'getMe', {});
   botName = r.ok ? r.result.username || '' : '';
   return botName;
@@ -56,6 +59,7 @@ const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === n
 
 // Админские пути → операции банка (+ перевод сумм из долларов в микродоллары).
 const ADMIN = {
+  secrets: ['a.secrets'], 'secrets/set': ['a.secretSet', (b) => ({ name: String(b.name || ''), value: String(b.value || '') })],
   summary: ['a.summary'], badges: ['a.badges'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
   withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || '') })],
   settings: ['a.settings'], ban: ['a.ban', (b) => ({ id: Number(b.id), banned: !!b.banned })], probe: ['a.probe'], plog: ['a.plog'], credit: ['a.credit', (b) => ({ id: String(b.id) })],
@@ -185,11 +189,12 @@ async function api(request, env, url) {
   if (!allowed(staff, OP_ROLE[op] ?? null)) return deny();
   const args = prep ? prep(body) : { ...body };
   if (op === 'a.settings' && !staff.owner && body.patch && 'operators' in body.patch) return json({ error: 'Операторов меняет только владелец' }, 403);
-  return rpc(env, { ...args, op, admin: true, actor, code: body.code ? String(body.code) : undefined });
+  return rpc(env, { ...args, op, admin: true, actor, origin: url.origin, code: body.code ? String(body.code) : undefined });
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, baseEnv) {
+    const env = await liveEnv(baseEnv);
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) return api(request, env, url);
     // Уведомления кошельков: только повод проверить счёт через API, поэтому подделка webhook ничего не зачисляет.

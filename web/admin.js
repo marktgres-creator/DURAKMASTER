@@ -16,7 +16,7 @@ const SECTIONS = [
   ['Игры', [['tables', 'Столы · наблюдение', '🃏', ['tables', 'moderation']], ['cups', 'Турниры', '🏆', 'tables'], ['games', 'Партии', '📜', ['tables', 'moderation']], ['rng', 'Честность', '🔒', 'tables']]],
   ['Безопасность', [['fraud', 'Антифрод', '🛡️', 'players', 'alerts'], ['audit', 'Журнал', '🧾', 'settings']]],
   ['Связь', [['chan', 'Каналы', '📢', 'settings'], ['bc', 'Рассылка', '✉️', 'settings']]],
-  ['Система', [['set', 'Настройки', '⚙️', 'settings'], ['ops', 'Операторы', '🧑‍💼', 'owner'], ['data', 'Данные', '🗄️', 'owner']]],
+  ['Система', [['set', 'Настройки', '⚙️', 'settings'], ['ops', 'Операторы', '🧑‍💼', 'owner'], ['keys', 'Ключи и бот', '🔑', 'owner'], ['data', 'Данные', '🗄️', 'owner']]],
 ];
 const SCREENS = {};
 const TITLES = Object.fromEntries(SECTIONS.flatMap(([, items]) => items.map(([k, t]) => [k, t])));
@@ -750,6 +750,28 @@ SCREENS.set = async () => {
     };
     try { await adminApi('settings', { patch }); say('setMsg', 'Сохранено'); } catch (e) { say('setMsg', e.message, true); }
   };
+};
+
+// ---------- ключи и бот ----------
+SCREENS.keys = async () => {
+  const { items, ignored } = await adminApi('secrets');
+  const from = { admin: 'задано в админке', cloudflare: 'из Cloudflare', '': 'не задано' };
+  body(`<div class="panel"><p class="note">Значение проверяется перед сохранением, для изменения нужен код из бота. Сохранённые ключи целиком не показываются. Изменения расходятся по серверу примерно за 10 секунд.</p>
+    <p class="note">Перед сменой бота откройте нового и нажмите Start. После смены заходите в игру только через него; игрокам тоже нужно нажать Start, а в каналах добавить его администратором.</p>${ignored ? '<div class="err">Включён IGNORE_STORED_SECRETS: значения из админки сейчас не действуют.</div>' : ''}</div>
+    ${items.map((i) => `<div class="panel"><h3>${esc(i.title)}</h3><p class="note">${from[i.source]}${i.hint ? ` · ${esc(i.hint)}` : ''}</p>
+      <input class="field" data-key="${i.name}" type="${i.name === 'APP_URL' ? 'url' : 'password'}" autocomplete="new-password" placeholder="Новое значение">
+      <button class="big" data-save="${i.name}">Сохранить</button>${i.source === 'admin' ? `<button class="mini danger" data-reset="${i.name}">Вернуть значение из Cloudflare</button>` : ''}</div>`).join('')}
+    <div id="keyMsg"></div>`);
+  const send = async (name, value) => {
+    try {
+      await adminApi('secrets/set', { name, value });
+      if (name === 'BOT_TOKEN') return body('<div class="panel"><p class="note ok">Бот заменён. Закройте приложение и откройте его через нового бота.</p></div>');
+      await SCREENS.keys();
+      say('keyMsg', 'Сохранено');
+    } catch (e) { say('keyMsg', e.message, true); }
+  };
+  on('[data-save]', (d) => { const value = document.querySelector(`[data-key="${d.save}"]`).value.trim(); if (!value) return say('keyMsg', 'Введите значение', true); if (confirm('Заменить значение?')) send(d.save, value); });
+  on('[data-reset]', (d) => confirm('Вернуть значение из Cloudflare?') && send(d.reset, ''));
 };
 
 // ---------- операторы ----------
