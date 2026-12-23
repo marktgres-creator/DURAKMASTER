@@ -635,7 +635,7 @@ export class Bank {
   // ---- касса: владелец пополняет баланс приложения в кошельке (из него идут выплаты игрокам) ----
   async topup({ provider, amount }) {
     const p = this.pay[provider];
-    if (!p) fail('Этот кошелёк не подключён');
+    if (!p || ONCHAIN.includes(provider)) fail('Этот кошелёк не подключён');
     if (!Number.isInteger(amount) || amount < 10_000 || amount > 1_000_000 * MICRO) fail('Сумма от 0.01 $');
     const id = `t${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса приложения Durak Master' });
