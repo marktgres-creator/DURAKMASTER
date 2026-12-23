@@ -4,6 +4,7 @@ import { missingChannels, sendMessage, appButton, maskBad } from './tg.js';
 import { fairDeck, newSeed, sha256hex } from './fair.js';
 import { FREE_EMOTES } from './shop.js';
 import { fmt } from './money.js';
+import { liveEnv } from './secrets.js';
 
 // В соединении храним только самое нужное: у вложения WebSocket предел 2 КБ.
 const slim = (u) => ({ id: u.id, name: u.name, photo: u.photo || '', lang: u.lang === 'en' ? 'en' : 'ru' });
@@ -48,6 +49,7 @@ const COOLDOWN = { chat: 700, react: 120 }; // реакциями можно с�
 export class Room {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.baseEnv = env;
     this.env = env;
     this.last = new Map(); // когда игрок в последний раз писал в чат / слал реакцию
     this.roomId = null; // имя комнаты из адреса; нужно для списка открытых столов
@@ -55,6 +57,7 @@ export class Room {
   }
 
   async fetch(request) {
+    this.env = await liveEnv(this.baseEnv);
     const path = new URL(request.url).pathname;
     if (path === '/__admin' && request.method === 'POST') { // только из Worker после проверки прав
       const body = await request.json().catch(() => ({}));
@@ -591,7 +594,10 @@ export class Room {
   }
 
   alarm() {
-    return this.lock(() => this.tick());
+    return this.lock(async () => {
+      this.env = await liveEnv(this.baseEnv);
+      return this.tick();
+    });
   }
 
   async tick() {
@@ -650,7 +656,10 @@ export class Room {
   }
 
   webSocketMessage(ws, raw) {
-    return this.lock(() => this.handle(ws, raw));
+    return this.lock(async () => {
+      this.env = await liveEnv(this.baseEnv);
+      return this.handle(ws, raw);
+    });
   }
 
   async handle(ws, raw) {

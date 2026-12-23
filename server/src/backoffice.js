@@ -60,7 +60,7 @@ export const OP_ROLE = {
   'a.complaints': ['support', 'moderation'], 'a.complaintResolve': ['support', 'moderation'], 'a.ticketAssign': 'support',
   'a.chart': null, 'a.cups': 'tables', 'a.cupCreate': 'tables', 'a.cupCancel': 'tables', 'a.cup': 'tables', 'a.replay': ['tables', 'moderation'], 'a.refs': 'money', 'a.tickets': 'support', 'a.ticket': 'support', 'a.ticketReply': 'support', 'a.ticketClose': 'support',
   'a.promos': 'money', 'a.promoCreate': 'money', 'a.promoToggle': 'money', 'a.pnl': 'money', 'a.dash': null, 'a.boostEcon': 'money', 'a.games': ['tables', 'moderation'], 'a.rng': 'tables',
-  'a.recon': 'money', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
+  'a.recon': 'money', 'a.secrets': 'owner', 'a.secretSet': 'owner', 'a.kill': 'tables', 'a.wipe': 'owner', 'a.userWipe': 'owner', 'a.export': 'owner', 'a.restore': 'owner', 'a.counts': 'owner', 'a.sendCsv': 'money',
 };
 
 const json = (x) => JSON.stringify(x ?? null);
@@ -101,7 +101,7 @@ export const backoffice = {
   },
 
   // ---- код подтверждения из бота для опасных операций ----
-  async needCode(actor, op, code) {
+  async needCode(actor, op, code, env = this.env) {
     const id = Number(actor?.id || 0);
     if (!id) fail('Нет оператора');
     const row = this.one('SELECT * FROM codes WHERE actor = ? AND op = ?', id, op);
@@ -118,7 +118,7 @@ export const backoffice = {
     const digits = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
     this.run('INSERT INTO codes (actor, op, hash, expires, tries) VALUES (?, ?, ?, ?, 0) ON CONFLICT(actor, op) DO UPDATE SET hash = excluded.hash, expires = excluded.expires, tries = 0',
       id, op, await sha256hex(`${id}:${op}:${digits}`), Date.now() + 5 * 60_000);
-    const r = await sendMessage(this.env, id, `🔐 Код подтверждения: ${digits}\nДействует 5 минут. Если это не вы — срочно включите «пауза всего» и смените доступы.`);
+    const r = await sendMessage(env, id, `🔐 Код подтверждения: ${digits}\nДействует 5 минут. Если это не вы — срочно включите «пауза всего» и смените доступы.`);
     if (!r.ok) fail(`Не удалось отправить код в бота: ${r.description || 'ошибка'}. Напишите боту /start`);
     fail('Мы прислали код в бота — введите его', 'need_code');
   },
@@ -688,7 +688,7 @@ export const backoffice = {
 
   // Резервная копия всей базы (или выбранной таблицы) — файлом владельцу в бота.
   async exportData({ actor, table = '' }) {
-    const tables = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'codes'").map((r) => r.name);
+    const tables = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('codes', 'secrets')").map((r) => r.name);
     const pick = table ? tables.filter((t) => t === table) : tables;
     if (!pick.length) fail('Нет такой таблицы');
     const data = { exported: new Date().toISOString(), tables: {} };

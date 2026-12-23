@@ -7,7 +7,8 @@ import { social } from './social.js';
 import { growth } from './growth.js';
 import { cups } from './cup.js';
 import { season } from './season.js';
-import { makeProviders, ProviderError, secretNames } from './pay.js';
+import { ProviderError, secretNames } from './pay.js';
+import { secretsAdmin, SECRET_SCHEMA } from './secrets.js';
 
 import { Fail, fail } from './errors.js';
 
@@ -48,6 +49,7 @@ const merge = (base, patch) => {
 export class Bank {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.baseEnv = env;
     this.env = env;
     for (const q of SCHEMA) ctx.storage.sql.exec(q);
     this.boInit();
@@ -55,9 +57,8 @@ export class Bank {
     this.cupInit();
     this.seasonInit();
     this.growthInit();
-    const store = { get: (k) => this.setting(k), set: (k, v) => this.setSetting(k, v) };
-    this.pay = makeProviders(env, { store, log: (p, op, ok, info) => this.plog(p, op, ok, info) });
-    this.walletCache = null;
+    ctx.storage.sql.exec(SECRET_SCHEMA);
+    this.applySecrets();
   }
 
   // ---- доступ к базе ----
@@ -122,6 +123,7 @@ export class Bank {
 
   // ---- вход: JSON-запросы от комнат и от Worker ----
   async fetch(request) {
+    if (request.url === 'https://bank/secrets') return Response.json({ secrets: this.storedSecrets() });
     let body;
     try {
       body = await request.json();
@@ -195,6 +197,8 @@ export class Bank {
       case 'cancelGame': return this.cancelGame(b);
       case 'auditTable': this.audit(b.actor, `table.${b.action}`, b.id, null, { ok: !!b.ok }, b.reason); return { ok: true };
       case 'gate': return this.gate(b.user);
+      case 'a.secrets': return this.secretList(b);
+      case 'a.secretSet': return this.secretSet(b);
       case 'a.summary': return this.summary();
       case 'a.users': return this.users(b);
       case 'a.user': return this.userDetail(b.id);
@@ -985,4 +989,4 @@ export class Bank {
   }
 }
 
-Object.assign(Bank.prototype, backoffice, social, growth, cups, season);
+Object.assign(Bank.prototype, backoffice, social, growth, cups, season, secretsAdmin);

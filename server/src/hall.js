@@ -2,6 +2,7 @@
 // Telegram-идентификаторы другим игрокам не отдаём; владелец модерирует по номеру сообщения.
 import { verifyInitData } from './auth.js';
 import { missingChannels, maskBad } from './tg.js';
+import { liveEnv } from './secrets.js';
 
 export const HALL_KEEP = 100; // сколько последних сообщений помним
 export const HALL_MAX = 300; // длина сообщения
@@ -11,6 +12,7 @@ const LINK = /(https?:\/\/|www\.|t\.me\/|telegram\.me\/|@[a-z0-9_]{4,})/i;
 export class Hall {
   constructor(ctx, env) {
     this.ctx = ctx;
+    this.baseEnv = env;
     this.env = env;
     this.last = new Map();
     this.queue = Promise.resolve();
@@ -73,7 +75,10 @@ export class Hall {
   }
 
   webSocketMessage(ws, raw) {
-    return this.lock(() => this.handle(ws, raw));
+    return this.lock(async () => {
+      this.env = await liveEnv(this.baseEnv);
+      return this.handle(ws, raw);
+    });
   }
 
   webSocketClose(ws) {
