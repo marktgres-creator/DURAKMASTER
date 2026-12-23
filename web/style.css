@@ -1023,3 +1023,9 @@ body { background: #0d0e11; }
 #chatSheet { background: #141519; }
 .li .dot { box-shadow: 0 0 0 2px #17181c; }
 .li span.quote, .li .quote { border-left-color: var(--good); }
+
+/* чёткость и плавность: без перспективы и постоянного will-change браузер рисует карты в полном разрешении */
+#cards { perspective: none; }
+.card { will-change: auto; transition: transform .32s cubic-bezier(.22, .61, .36, 1); }
+.card.drag { will-change: transform; transition: none; }
+.face { -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }

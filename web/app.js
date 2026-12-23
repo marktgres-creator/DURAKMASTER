@@ -43,8 +43,8 @@ let unread = 0;
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const photoOf = (p) => (p?.photo ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : `<div class="ph">${esc((p?.name || '?')[0])}</div>`);
 
-// Сортировка: козыри слева, затем масти, внутри масти — от младших к старшим.
-const sortKey = (c) => (c[1] === state.trump ? 0 : 20 * (1 + 'SHCD'.indexOf(c[1]))) + RANKS.indexOf(c[0]);
+// Сортировка: козыри справа, левее остальные масти, внутри масти — от младших к старшим.
+const sortKey = (c) => (c[1] === state.trump ? 200 : 20 * (1 + 'SHCD'.indexOf(c[1]))) + RANKS.indexOf(c[0]);
 function syncOrder() {
   const have = new Set(state.hand);
   const kept = manual ? handOrder.filter((c) => have.has(c)) : [];
@@ -821,7 +821,9 @@ function lobbyState(msg) {
 }
 
 function invite() {
-  const link = `${window.CONFIG.APP_LINK}?startapp=${roomId}`;
+  // имя бота отдаёт сервер, поэтому после смены бота ссылка не остаётся старой
+  const base = wallet?.bot ? `https://t.me/${wallet.bot}` : window.CONFIG.APP_LINK || 'https://t.me/Durak_and_Master_Bot';
+  const link = `${base}?startapp=${roomId}`;
   tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent('Сыграем в дурака?')}`);
 }
 
@@ -867,7 +869,7 @@ function faceHTML(c) {
 
 
 // ---------- раскладка стола ----------
-const pose = (p) => `translate3d(${p.x}px,${p.y}px,${p.z || 0}px) rotateX(${p.tilt || 0}deg) rotate(${p.r || 0}deg) scale(${p.s || 1})`;
+const pose = (p) => `translate3d(${Math.round(p.x)}px,${Math.round(p.y)}px,${p.z || 0}px) rotateX(${p.tilt || 0}deg) rotate(${p.r || 0}deg) scale(${p.s || 1})`;
 const hash = (i) => (Math.imul(i + 1, 2654435761) >>> 0) % 1000 / 1000; // стабильный «случайный» разброс для стопки сброса
 
 // Сверху соперники, слева колода с козырем, справа сброс, внизу рука и деревянная панель.
@@ -951,8 +953,8 @@ function layout(S, spots) {
   g.table.forEach((p, i) => {
     const { x, y } = slot(i);
     const lean = ((p.a.charCodeAt(0) * 7 + p.a.charCodeAt(1)) % 9) - 4;
-    list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, s: ts, tilt: 10, zone: 'table' });
-    if (p.d) list.push({ key: p.d, face: p.d, x: x + u * 0.4, y: y + S.h * ts * 0.14, r: lean + 9, z: 8, s: ts, tilt: 10, zone: 'table' });
+    list.push({ key: p.a, face: p.a, x, y, r: lean, z: 1, s: ts, zone: 'table' });
+    if (p.d) list.push({ key: p.d, face: p.d, x: x + u * 0.4, y: y + S.h * ts * 0.14, r: lean + 9, z: 8, s: ts, zone: 'table' });
   });
   if (g.transfer?.length) list.push({ key: 'ghost', ghost: true, ...slot(g.table.length), r: 0, z: 0, s: ts, tilt: 10, zone: 'ghost' });
   handOrder.forEach((c, i) => {
