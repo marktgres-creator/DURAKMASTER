@@ -1,0 +1,101 @@
+.back_s01 { --back-bg: url(assets/back/01.webp) center / cover; --back-edge: #8e3a3f; }
+.back_s02 { --back-bg: url(assets/back/02.webp) center / cover; --back-edge: #777a82; }
+.back_s03 { --back-bg: url(assets/back/03.webp) center / cover; --back-edge: #3f6197; }
+.back_s04 { --back-bg: url(assets/back/04.webp) center / cover; --back-edge: #a98a55; }
+.back_s05 { --back-bg: url(assets/back/05.webp) center / cover; --back-edge: #8e3a3f; }
+.back_s06 { --back-bg: url(assets/back/06.webp) center / cover; --back-edge: #3f7452; }
+.back_s07 { --back-bg: url(assets/back/07.webp) center / cover; --back-edge: #777a82; }
+.back_s08 { --back-bg: url(assets/back/08.webp) center / cover; --back-edge: #6d4a8c; }
+.back_s09 { --back-bg: url(assets/back/09.webp) center / cover; --back-edge: #777a82; }
+.back_s10 { --back-bg: url(assets/back/10.webp) center / cover; --back-edge: #3f6197; }
+.back_s11 { --back-bg: url(assets/back/11.webp) center / cover; --back-edge: #a98a55; }
+.back_s12 { --back-bg: url(assets/back/12.webp) center / cover; --back-edge: #8e3a3f; }
+.back_s13 { --back-bg: url(assets/back/13.webp) center / cover; --back-edge: #a98a55; }
+.back_s14 { --back-bg: url(assets/back/14.webp) center / cover; --back-edge: #6d4a8c; }
+.back_s15 { --back-bg: url(assets/back/15.webp) center / cover; --back-edge: #777a82; }
+.back_s16 { --back-bg: url(assets/back/16.webp) center / cover; --back-edge: #3f6197; }
+.back_s17 { --back-bg: url(assets/back/17.webp) center / cover; --back-edge: #777a82; }
+.back_s18 { --back-bg: url(assets/back/18.webp) center / cover; --back-edge: #8e3a3f; }
+.back_s19 { --back-bg: url(assets/back/19.webp) center / cover; --back-edge: #a98a55; }
+.back_s20 { --back-bg: url(assets/back/20.webp) center / cover; --back-edge: #3f7452; }
+.back_s21 { --back-bg: url(assets/back/21.webp) center / cover; --back-edge: #8e3a3f; }
+.back_s22 { --back-bg: url(assets/back/22.webp) center / cover; --back-edge: #3f6197; }
+.back_s23 { --back-bg: url(assets/back/23.webp) center / cover; --back-edge: #777a82; }
+.back_s24 { --back-bg: url(assets/back/24.webp) center / cover; --back-edge: #6d4a8c; }
+.back_s25 { --back-bg: url(assets/back/25.webp) center / cover; --back-edge: #a98a55; }
+.face_s01 .card:not(.back) .face { background: #eeedea; color: #24252a; box-shadow: inset 0 0 0 2px #d4d2cc, 0 6px 12px #0008; }
+.face_s01 .card.red:not(.back) .face { color: #8f2f34; }
+.face_s01 .card:not(.back) .court { background: none; border-color: #d4d2cc; }
+.face_s02 .card:not(.back) .face { background: #1b1c20; color: #d9dade; box-shadow: inset 0 0 0 2px #8d9097, 0 6px 12px #0008; }
+.face_s02 .card.red:not(.back) .face { color: #d0565b; }
+.face_s02 .card:not(.back) .court { background: none; border-color: #8d9097; }
+.face_s03 .card:not(.back) .face { background: #e8ddc6; color: #26241f; box-shadow: inset 0 0 0 2px #b8a37c, 0 6px 12px #0008; }
+.face_s03 .card.red:not(.back) .face { color: #8c2f2f; }
+.face_s03 .card:not(.back) .court { background: none; border-color: #b8a37c; }
+.face_s04 .card:not(.back) .face { background: #1d1b18; color: #c9a566; box-shadow: inset 0 0 0 2px #a98a55, 0 6px 12px #0008; }
+.face_s04 .card.red:not(.back) .face { color: #c9a566; }
+.face_s04 .card:not(.back) .court { background: none; border-color: #a98a55; }
+.face_s05 .card:not(.back) .face { background: #e4e5e8; color: #24252a; box-shadow: inset 0 0 0 2px #b9bbc2, 0 6px 12px #0008; }
+.face_s05 .card.red:not(.back) .face { color: #8f2f34; }
+.face_s05 .card:not(.back) .court { background: none; border-color: #b9bbc2; }
+.face_s06 .card:not(.back) .face { background: #eaddc2; color: #26241f; box-shadow: inset 0 0 0 2px #a9895c, 0 6px 12px #0008; }
+.face_s06 .card.red:not(.back) .face { color: #8c2f2f; }
+.face_s06 .card:not(.back) .court { background: none; border-color: #a9895c; }
+.face_s07 .card:not(.back) .face { background: #4a1d21; color: #e3d3bd; box-shadow: inset 0 0 0 2px #9c6b45, 0 6px 12px #0008; }
+.face_s07 .card.red:not(.back) .face { color: #cfae75; }
+.face_s07 .card:not(.back) .court { background: none; border-color: #9c6b45; }
+.face_s08 .card:not(.back) .face { background: #1c2638; color: #d6d9df; box-shadow: inset 0 0 0 2px #66748c, 0 6px 12px #0008; }
+.face_s08 .card.red:not(.back) .face { color: #d6d9df; }
+.face_s08 .card:not(.back) .court { background: none; border-color: #66748c; }
+.face_s09 .card:not(.back) .face { background: #1d2e25; color: #c9a566; box-shadow: inset 0 0 0 2px #a98a55, 0 6px 12px #0008; }
+.face_s09 .card.red:not(.back) .face { color: #c9a566; }
+.face_s09 .card:not(.back) .court { background: none; border-color: #a98a55; }
+.face_s10 .card:not(.back) .face { background: #121216; color: #9d7fc0; box-shadow: inset 0 0 0 2px #6d4a8c, 0 6px 12px #0008; }
+.face_s10 .card.red:not(.back) .face { color: #d9666d; }
+.face_s10 .card:not(.back) .court { background: none; border-color: #6d4a8c; }
+.face_s11 .card:not(.back) .face { background: #e9e9ea; color: #1e1f23; box-shadow: inset 0 0 0 2px #c4c5c9, 0 6px 12px #0008; }
+.face_s11 .card.red:not(.back) .face { color: #8f2f34; }
+.face_s11 .card:not(.back) .court { background: none; border-color: #c4c5c9; }
+.face_s12 .card:not(.back) .face { background: #2a2b2f; color: #9a9da4; box-shadow: inset 0 0 0 2px #595b62, 0 6px 12px #0008; }
+.face_s12 .card.red:not(.back) .face { color: #9a9da4; }
+.face_s12 .card:not(.back) .court { background: none; border-color: #595b62; }
+.face_s13 .card:not(.back) .face { background: #ececee; color: #222327; box-shadow: inset 0 0 0 2px #3a3b40, 0 6px 12px #0008; }
+.face_s13 .card.red:not(.back) .face { color: #222327; }
+.face_s13 .card:not(.back) .court { background: none; border-color: #3a3b40; }
+.face_s14 .card:not(.back) .face { background: #222327; color: #bfc1c7; box-shadow: inset 0 0 0 2px #8d9097, 0 6px 12px #0008; }
+.face_s14 .card.red:not(.back) .face { color: #bfc1c7; }
+.face_s14 .card:not(.back) .court { background: none; border-color: #8d9097; }
+.face_s15 .card:not(.back) .face { background: #e3d0b4; color: #26211c; box-shadow: inset 0 0 0 2px #8a6a48, 0 6px 12px #0008; }
+.face_s15 .card.red:not(.back) .face { color: #7f2b2b; }
+.face_s15 .card:not(.back) .court { background: none; border-color: #8a6a48; }
+.face_s16 .card:not(.back) .face { background: #1c1a17; color: #cfab6a; box-shadow: inset 0 0 0 2px #b3925a, 0 6px 12px #0008; }
+.face_s16 .card.red:not(.back) .face { color: #cfab6a; }
+.face_s16 .card:not(.back) .court { background: none; border-color: #b3925a; }
+.face_s17 .card:not(.back) .face { background: #eeeae8; color: #24252a; box-shadow: inset 0 0 0 2px #8f2f34, 0 6px 12px #0008; }
+.face_s17 .card.red:not(.back) .face { color: #8f2f34; }
+.face_s17 .card:not(.back) .court { background: none; border-color: #8f2f34; }
+.face_s18 .card:not(.back) .face { background: #20232c; color: #a7afc0; box-shadow: inset 0 0 0 2px #6c7385, 0 6px 12px #0008; }
+.face_s18 .card.red:not(.back) .face { color: #a7afc0; }
+.face_s18 .card:not(.back) .court { background: none; border-color: #6c7385; }
+.face_s19 .card:not(.back) .face { background: #172a44; color: #d5dbe6; box-shadow: inset 0 0 0 2px #8fa3bf, 0 6px 12px #0008; }
+.face_s19 .card.red:not(.back) .face { color: #d5dbe6; }
+.face_s19 .card:not(.back) .court { background: none; border-color: #8fa3bf; }
+.face_s20 .card:not(.back) .face { background: #1f1416; color: #c65055; box-shadow: inset 0 0 0 2px #8e3a3f, 0 6px 12px #0008; }
+.face_s20 .card.red:not(.back) .face { color: #c65055; }
+.face_s20 .card:not(.back) .court { background: none; border-color: #8e3a3f; }
+.face_s21 .card:not(.back) .face { background: #e9e0c8; color: #1f3a2b; box-shadow: inset 0 0 0 2px #b4a883, 0 6px 12px #0008; }
+.face_s21 .card.red:not(.back) .face { color: #1f3a2b; }
+.face_s21 .card:not(.back) .court { background: none; border-color: #b4a883; }
+.face_s22 .card:not(.back) .face { background: #1c1620; color: #a579c4; box-shadow: inset 0 0 0 2px #7d52a0, 0 6px 12px #0008; }
+.face_s22 .card.red:not(.back) .face { color: #a579c4; }
+.face_s22 .card:not(.back) .court { background: none; border-color: #7d52a0; }
+.face_s23 .card:not(.back) .face { background: #e8e8ea; color: #222327; box-shadow: inset 0 0 0 2px #b4b6bc, 0 6px 12px #0008; }
+.face_s23 .card.red:not(.back) .face { color: #8f2f34; }
+.face_s23 .card:not(.back) .court { background: none; border-color: #b4b6bc; }
+.face_s24 .card:not(.back) .face { background: #211d18; color: #c49d5e; box-shadow: inset 0 0 0 2px #9b7c48, 0 6px 12px #0008; }
+.face_s24 .card.red:not(.back) .face { color: #c49d5e; }
+.face_s24 .card:not(.back) .court { background: none; border-color: #9b7c48; }
+.face_s25 .card:not(.back) .face { background: #dfe7f0; color: #24426b; box-shadow: inset 0 0 0 2px #9fb2cb, 0 6px 12px #0008; }
+.face_s25 .card.red:not(.back) .face { color: #24426b; }
+.face_s25 .card:not(.back) .court { background: none; border-color: #9fb2cb; }
+img.stk { object-fit: contain; }

@@ -25,6 +25,7 @@ const isRare = (id) => id.startsWith('r_') || id.startsWith('v_');
 
 // Эмоция как разметка: талисман — свои SVG-наклейки, остальные — эмодзи с анимацией.
 function emoHTML(id) {
+  if (id?.startsWith('x_')) return `<img class="stk" src="assets/emo/${encodeURIComponent(id)}.webp" alt="">`;
   if (window.STICKERS?.[id]) return window.STICKERS[id];
   const g = EMO_GLYPH[id];
   if (!g) return '';
