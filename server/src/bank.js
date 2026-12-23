@@ -265,7 +265,7 @@ export class Bank {
     return {
       minStake: cfg.minStake, maxStake: cfg.maxStake, payouts: cfg.payouts, maintenance: !!cfg.maintenance,
       deposit: cfg.deposit, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
-      providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled },
+      providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled, ton: !!this.pay.ton },
       subscribe: cfg.subscribe, kill: cfg.kill, features: cfg.features, terms: TERMS_VERSION,
     };
   }
@@ -472,7 +472,7 @@ export class Bank {
   async deposit({ user, provider, amount }) {
     const cfg = this.cfg();
     const p = this.pay[provider];
-    if (!p || !cfg.providers[provider]?.enabled) fail('Этот способ пополнения сейчас недоступен');
+    if (!p || (provider !== 'ton' && !cfg.providers[provider]?.enabled)) fail('Этот способ пополнения сейчас недоступен');
     if (!Number.isInteger(amount) || amount < cfg.deposit.min || amount > cfg.deposit.max) fail(`Сумма пополнения от ${fmt(cfg.deposit.min)} до ${fmt(cfg.deposit.max)} $`);
     const u = this.touch(user);
     const why = this.blockReason(u, 'deposit');
@@ -483,7 +483,7 @@ export class Bank {
     const inv = await p.createInvoice({ amount, ref: id, description: 'Пополнение баланса Durak Master' });
     this.run('INSERT INTO deposits (id, ts, user, provider, ext_id, amount, fee, status, url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, inv.extId, amount, fee, 'pending', inv.url || '');
     await this.wake(Date.now() + 20_000);
-    return { id, url: inv.url, amount, fee, credit: amount - fee };
+    return { id, url: inv.url, pay: inv.pay, amount, fee, credit: amount - fee };
   }
 
   // Платёж считаем пришедшим только после того, как сам кошелёк подтвердил статус счёта по API.
@@ -734,6 +734,10 @@ export class Bank {
     if (!Number.isInteger(amount) || amount < cfg.withdraw.min) fail(`Минимальный вывод ${fmt(cfg.withdraw.min)} $`);
     this.touch(user);
     const fee = calcFee(amount, cfg.withdraw);
+    if (!(await this.walletCovers(provider, amount))) {
+      this.tellOwner(`⚠️ Не хватает средств в кошельке ${provider} для вывода ${fmt(amount)} $ (${user.name}, ${user.id}). Пополните кошелёк.`);
+      fail('Сейчас в кошельке сервиса недостаточно средств для этого вывода. Деньги остались на вашем балансе: попробуйте меньшую сумму, другой способ или позже', 'reserve');
+    }
     const id = `w${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
     const status = this.tx(() => {
       const u = this.one('SELECT * FROM users WHERE id = ?', user.id);
@@ -755,6 +759,20 @@ export class Bank {
     else this.tellOwner(`💸 Вывод на проверке: ${fmt(amount)} $ от ${user.name} (${user.id}). Админка → Выводы`);
     const w = this.one('SELECT status, note FROM withdrawals WHERE id = ?', id);
     return { id, amount, fee, status: w.status, note: w.note };
+  }
+
+  // Хватает ли USDT в кошельке с учётом выводов, что уже в пути. Если баланс узнать не удалось, не мешаем:
+  // отказ самого кошелька вернёт деньги игроку.
+  async walletCovers(provider, amount) {
+    let list;
+    try {
+      list = await this.pay[provider].balances();
+    } catch {
+      return true;
+    }
+    const usdt = list.find((b) => String(b.asset).toUpperCase() === 'USDT');
+    const busy = this.one("SELECT COALESCE(SUM(amount), 0) AS s FROM withdrawals WHERE provider = ? AND status = 'processing'", provider).s;
+    return Math.round((usdt?.available || 0) * 1e6) - busy >= amount;
   }
 
   async payout(id) {
@@ -795,6 +813,7 @@ export class Bank {
     this.audit(actor, `withdrawal.${action}`, w.user, { id, status: w.status, amount: w.amount }, null, reason);
     if (action === 'approve') {
       if (w.status !== 'review') fail('Вывод не ждёт подтверждения');
+      if (this.pay[w.provider] && !(await this.walletCovers(w.provider, w.amount))) fail('В кошельке не хватает USDT: сначала пополните его');
       this.run("UPDATE withdrawals SET status = 'processing' WHERE id = ?", id);
       await this.payout(id);
     } else if (action === 'retry') {

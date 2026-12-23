@@ -10,6 +10,8 @@ export const SECRET_FIELDS = {
   CRYPTOBOT_TOKEN: { title: 'CryptoBot: токен Crypto Pay', re: /^\S{10,200}$/, wallet: 'cryptobot' },
   XROCKET_TOKEN: { title: 'xRocket: API-ключ', re: /^\S{10,200}$/, wallet: 'xrocket' },
   XROCKET_WEBHOOK_SECRET: { title: 'xRocket: секрет вебхуков', re: /^\S{6,200}$/ },
+  TON_WALLET: { title: 'Ончейн: TON-адрес для приёма USDT', re: /^[EU]Q[A-Za-z0-9_-]{46}$/, wallet: 'ton', open: true },
+  TONCENTER_KEY: { title: 'Ончейн: ключ toncenter (необязательно)', re: /^\S{10,200}$/ },
   APP_URL: { title: 'Адрес мини-приложения', re: /^https:\/\/\S{4,200}$/, open: true },
 };
 
@@ -90,7 +92,7 @@ export const secretsAdmin = {
       if (!next) fail('Без токена бота админка не откроется');
       const me = await tgCall({ BOT_TOKEN: next }, 'getMe', {});
       if (!me.ok) fail(`Telegram не принял токен: ${me.description || 'ошибка'}`);
-    } else if (f.wallet && v) {
+    } else if (f.wallet && f.wallet !== 'ton' && v) {
       // чистое окружение: иначе findToken мог бы подхватить другой токен
       const probe = makeProviders({ [name]: v, CRYPTOBOT_API: this.env.CRYPTOBOT_API, XROCKET_API: this.env.XROCKET_API, XROCKET_LEGACY_API: this.env.XROCKET_LEGACY_API, XROCKET_MODE: this.env.XROCKET_MODE }, {})[f.wallet];
       try {

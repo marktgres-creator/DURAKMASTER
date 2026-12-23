@@ -1,3 +1,4 @@
+import { tonProvider } from './ton.js';
 // Адаптеры кошельков Crypto Pay (CryptoBot) и xRocket Pay. Написаны по публичной документации, без доступа к боевым API
 // из среды разработки, поэтому зачисление не верит webhook на слово: пришедшее уведомление только повод спросить
 // у кошелька статус счёта (см. Bank.confirmDeposit). Токены читаются из секретов Worker и нигде не логируются.
@@ -289,6 +290,7 @@ export function makeProviders(env, { fetch: f = (...a) => fetch(...a), store, lo
   const useMock = env.PAY_MOCK === '1';
   return {
     cryptobot: cryptobot(env, f, wrap('cryptobot')) || (useMock ? mock('cryptobot', store) : null),
+    ton: tonProvider(env, f || ((...a) => fetch(...a)), log || (() => {}), ProviderError),
     xrocket: xrocket(env, f, wrap('xrocket')) || (useMock ? mock('xrocket', store) : null),
   };
 }
