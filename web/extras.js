@@ -3,6 +3,15 @@
 const SHOP_TABS = [['bg', 'Фоны'], ['felt', 'Стол'], ['back', 'Рубашки'], ['face', 'Карты'], ['frame', 'Рамки'], ['emo', 'Эмоции']];
 let shopTab = 'felt';
 let shopData = null;
+const shopFlt = { cur: '', have: '', sort: '' };
+// для общей сортировки 1 $ считаем за 2000 фишек, как в ценах наборов
+const costOf = (x) => (shopFlt.cur === 'coins' || x.price == null ? x.coins ?? Infinity : x.price / 1e6 * 2000);
+function shopFilter(list) {
+  const out = list.filter((x) => (!shopFlt.cur || (shopFlt.cur === 'usd' ? x.price > 0 : x.coins > 0)) && (!shopFlt.have || !!x.owned === (shopFlt.have === 'yes')));
+  return shopFlt.sort ? out.sort((a, b) => (shopFlt.sort === 'up' ? costOf(a) - costOf(b) : costOf(b) - costOf(a)) || 0) : out;
+}
+const shopFilterHTML = () => `<div class="shopflt">${[['cur', [['', 'Любая валюта'], ['usd', 'За $'], ['coins', 'За 🪙']]], ['have', [['', 'Все'], ['yes', 'Есть'], ['no', 'Нет']]], ['sort', [['', 'По порядку'], ['up', 'Дешевле'], ['down', 'Дороже']]]]
+  .map(([k, o]) => `<select data-flt="${k}" aria-label="${k}">${o.map(([v, t]) => `<option value="${v}" ${shopFlt[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`).join('')}</div>`;
 const priceText = (m) => `${money(m)} $`;
 const STATUS_NAMES = ['Новичок', 'Бронза', 'Серебро', 'Золото', 'Платина', 'Бриллиант'];
 const coinsText = (n) => `${n} 🪙`;
@@ -40,13 +49,13 @@ function paintShop() {
   const box = $('shopBody');
   if (!box) return;
   if (shopTab === 'emo') {
-    box.innerHTML = `<button class="big ghost" id="toEmoSet">Собрать свой набор эмоций</button>${d.packs.map((p) => `<div class="panel pack ${p.fx ? 'fxpack' : ''}"><div class="ph3"><h3>${esc(p.title)}</h3>${p.owned ? `<i class="own">${p.price === 0 ? 'бесплатно' : 'куплено'}</i>` : p.vip ? `<i class="own">👑 за статус «${STATUS_NAMES[p.vip]}»</i>` : p.price == null ? `<i class="own">${p.have.length}/8 · выпадают за победы и достижения</i>` : ''}</div>
+    box.innerHTML = `<button class="big ghost" id="toEmoSet">Собрать свой набор эмоций</button>${shopFilterHTML()}${shopFilter(d.packs).map((p) => `<div class="panel pack ${p.fx ? 'fxpack' : ''}"><div class="ph3"><h3>${esc(p.title)}</h3>${p.owned ? `<i class="own">${p.price === 0 ? 'бесплатно' : 'куплено'}</i>` : p.vip ? `<i class="own">👑 за статус «${STATUS_NAMES[p.vip]}»</i>` : p.price == null ? `<i class="own">${p.have.length}/8 · выпадают за победы и достижения</i>` : ''}</div>
       <div class="emogrid">${p.emotes.map((e) => `<span class="${p.have.includes(e) ? '' : 'locked'}">${emoHTML(e)}</span>`).join('')}</div>
       ${!p.owned && (p.price != null || p.coins) ? `<div class="buyrow">${p.price != null ? `<button class="big buy" data-buy="pack:${p.id}">${priceText(p.price)}</button>` : ''}${p.coins ? `<button class="big buy coins" data-buy="pack:${p.id}" data-cur="coins">${coinsText(p.coins)}</button>` : ''}</div>` : ''}</div>`).join('')}`;
     $('toEmoSet').onclick = () => showEmoSet();
   } else {
-    const items = d.items.filter((i) => i.kind === shopTab);
-    box.innerHTML = `<div class="shopgrid">${items.map((it) => {
+    const items = shopFilter(d.items.filter((i) => i.kind === shopTab));
+    box.innerHTML = `${shopFilterHTML()}<div class="shopgrid">${items.map((it) => {
       const on = d.equip[it.kind] === it.id;
       let act;
       if (on) act = '<button class="mini" disabled>Надето</button>';
@@ -58,6 +67,7 @@ function paintShop() {
       return `<div class="sitem ${on ? 'on' : ''}">${previewHTML(it)}<b>${esc(it.title)}${it.fx ? ' ✨' : ''}</b>${act}</div>`;
     }).join('')}</div><p class="note center">Покупки остаются навсегда. ✨ — с анимацией. 🪙 Фишки дают за партии, ежедневный бонус и достижения.</p>`;
   }
+  box.querySelectorAll('[data-flt]').forEach((s) => { s.onchange = () => { shopFlt[s.dataset.flt] = s.value; paintShop(); }; });
   box.querySelectorAll('[data-eq]').forEach((b) => {
     b.onclick = async () => {
       try {
