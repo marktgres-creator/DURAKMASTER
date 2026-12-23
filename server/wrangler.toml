@@ -5,7 +5,7 @@ keep_vars = true # деплой не должен стирать перемен�
 
 [vars]
 APP_URL = "https://marktgres-creator.github.io/DURAKMASTER/" # куда ведёт кнопка в боте
-ADMIN_ID = "972309597" # Telegram-id владельца: доступ в админку (проверяется по подписанным данным Telegram)
+ADMIN_ID = "220498037" # Telegram-id владельца: доступ в админку (проверяется по подписанным данным Telegram)
 
 [[durable_objects.bindings]]
 name = "ROOMS"
