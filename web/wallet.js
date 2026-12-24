@@ -6,7 +6,7 @@ const feeOf = (amount, c) => Math.ceil(((amount * c.feePct) / 100 + c.feeFixed) 
 const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket', ton: 'USDT TON', toncoin: 'TON', trc20: 'USDT TRC20', erc20: 'USDT ERC20' };
 const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20'];
 const CHAIN_OUT = ['ton', 'trc20', 'erc20']; // ончейн-вывод, выплачивает администрация
-const offered = (k, mode) => !ONCHAIN.includes(k) || (wallet.cfg.providers[k] && (mode === 'deposit' || CHAIN_OUT.includes(k)));
+const offered = (k, mode) => !ONCHAIN.includes(k) || mode === 'deposit' || CHAIN_OUT.includes(k);
 let wallet = null; // последний ответ /api/me
 
 async function api(path, body) {
@@ -83,7 +83,7 @@ const STATUS = { pending: 'ждём оплату', paid: 'зачислено', e
 const when = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 async function showWallet(notice = '') {
-  setScreen(`<div class="head"><h2>Кошелёк</h2></div><div class="panel center balcard"><div class="muted">Баланс</div><div class="bignum" data-balance>…</div><div class="muted" id="wHeld"></div><div class="muted small">USDT · CryptoBot и xRocket</div></div>
+  setScreen(`<div class="head"><h2>Кошелёк</h2></div><div class="panel center balcard"><div class="muted">Баланс</div><div class="bignum" data-balance>…</div><div class="muted" id="wHeld"></div><div class="muted small">USDT · CryptoBot, xRocket, TON, TRC20, ERC20</div></div>
     <div class="row2"><button class="big" id="wDep">Пополнить</button><button class="big ghost" id="wOut">Вывести</button></div>
     <div class="note ok" id="wNote">${esc(notice)}</div><div id="wBody"></div><div class="err"></div>`, 'me');
   $('wDep').onclick = () => (wallet && !wallet.terms ? showTermsGate(() => showWallet()) : showDeposit());
@@ -116,10 +116,9 @@ async function showWallet(notice = '') {
   document.querySelectorAll('[data-check]').forEach((b) => { b.onclick = () => checkDeposit(b.dataset.check, true); });
 }
 
-// Оба способа показываем всегда: недоступный (не подключён или выключен владельцем) виден, но неактивен.
+// Все способы показываем всегда: недоступный (не подключён или выключен владельцем) виден, но неактивен.
 function providerSeg(selected) {
   const on = Object.entries(wallet.cfg.providers).filter(([k, v]) => v && offered(k, window.payMode)).map(([k]) => k);
-  if (!on.length) return '<div class="muted pad">Способы оплаты пока недоступны</div>';
   return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => offered(k, window.payMode)).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
 }
 
@@ -141,7 +140,7 @@ function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = '
     $('amt').placeholder = `от ${money(c[minKey])}`;
     const ok = a >= c[minKey] && (!c.max || a <= c.max);
     const f = ok ? feeOf(a, c) : 0;
-    $('go').disabled = !ok || (isChain() && !$('addr').value.trim());
+    $('go').disabled = !ok || !provider || (isChain() && !$('addr').value.trim());
     $('calc').innerHTML = ok ? onCalc(a, f) : '';
   };
   const onCalc = (a, f) => (cfgKey === 'deposit'

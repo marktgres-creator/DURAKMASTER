@@ -1041,3 +1041,7 @@ body.noanim *, body.noanim *::before, body.noanim *::after { animation: none !im
 .say-bubble.act { font-weight: 700; white-space: nowrap; }
 .li .addr { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; font-size: 11px; }
 .pinging { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: #000a; color: #fff; font-weight: 700; }
+
+/* способы оплаты: сеток много, переносим по три в ряд */
+#provSeg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+#provSeg button:disabled { opacity: .45; }
