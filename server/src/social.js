@@ -39,6 +39,8 @@ export const social = {
   },
 
   owned(userId) {
+    // владельцу и операторам доступно всё из магазина
+    if (this.isStaff(userId)) return new Set([...ITEMS.map((i) => i.id), ...Object.keys(PACKS).map((k) => `pack:${k}`), ...PACKS.rare.emotes.map((e) => `emo:${e}`)]);
     return new Set(this.all('SELECT item FROM inventory WHERE user = ?', userId).map((r) => r.item));
   },
 
@@ -82,8 +84,8 @@ export const social = {
     const got = new Set(this.all('SELECT id FROM user_ach WHERE user = ?', u.id).map((r) => r.id));
     return {
       balance: u.balance, coins: u.coins, status: this.statusInfo(u.id).id,
-      items: ITEMS.map((it) => ({ ...it, owned: freeItem(it) || inv.has(it.id), achDone: it.ach ? got.has(it.ach) : undefined, achTitle: it.ach ? ACH[it.ach]?.title : undefined })),
-      packs: Object.entries(PACKS).map(([id, p]) => ({ id, title: p.title, price: p.price, coins: p.coins || null, vip: p.vip || null, emotes: p.emotes, fx: !!p.fx, owned: p.price === 0 || inv.has(`pack:${id}`), have: p.emotes.filter((e) => allowed.has(e)) })),
+      items: ITEMS.filter((it) => !it.hidden || inv.has(it.id)).map((it) => ({ ...it, owned: freeItem(it) || inv.has(it.id), achDone: it.ach ? got.has(it.ach) : undefined, achTitle: it.ach ? ACH[it.ach]?.title : undefined })),
+      packs: Object.entries(PACKS).filter(([id, p]) => !p.hidden || inv.has(`pack:${id}`)).map(([id, p]) => ({ id, title: p.title, price: p.price, coins: p.coins || null, vip: p.vip || null, emotes: p.emotes, fx: !!p.fx, owned: p.price === 0 || inv.has(`pack:${id}`), have: p.emotes.filter((e) => allowed.has(e)) })),
       equip: this.equipOf(u, inv), emoset: this.emosetOf(u, allowed), allowed: [...allowed], pin: u.pin, topHide: !!u.top_hide,
     };
   },
@@ -132,7 +134,7 @@ export const social = {
     const it = ITEM[item];
     if (!it || it.kind !== kind) fail('Неподходящий предмет');
     const u = this.touch(user);
-    if (!freeItem(it) && !this.one('SELECT 1 AS x FROM inventory WHERE user = ? AND item = ?', u.id, item)) fail('Сначала получите этот предмет');
+    if (!freeItem(it) && !this.owned(u.id).has(item)) fail('Сначала получите этот предмет');
     const eq = { ...parse(u.equip, {}), [kind]: item };
     this.run('UPDATE users SET equip = ? WHERE id = ?', JSON.stringify(eq), u.id);
     return { equip: this.equipOf({ ...u, equip: JSON.stringify(eq) }) };

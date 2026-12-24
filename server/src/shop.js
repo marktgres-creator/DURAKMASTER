@@ -149,7 +149,22 @@ ITEMS.push(item('frame_v09', 'frame', 'Кибер', $(0.5), { fx: true }));
 ITEMS.push(item('frame_v10', 'frame', 'Молния', $(0.5), { fx: true }));
 ITEMS.push(item('frame_v11', 'frame', 'Мазок', null, { coins: 600 }));
 ITEMS.push(item('frame_v12', 'frame', 'Карамель', null, { coins: 1000, fx: true }));
+// новогодние награды: только по промокодам, в магазине не показываются
+ITEMS.push(item('bg_ny1', 'bg', 'Зимняя ночь', null, { hidden: true, fx: true }));
+ITEMS.push(item('bg_ny2', 'bg', 'Гирлянды', null, { hidden: true, fx: true }));
+ITEMS.push(item('frame_ny1', 'frame', 'Венок', null, { hidden: true, fx: true }));
+ITEMS.push(item('frame_ny2', 'frame', 'Снежная', null, { hidden: true, fx: true }));
+ITEMS.push(item('frame_ny3', 'frame', 'Огоньки', null, { hidden: true, fx: true }));
+ITEMS.push(item('back_ny1', 'back', 'Праздничная ёлка', null, { hidden: true }));
+ITEMS.push(item('felt_ny1', 'felt', 'Новогоднее сукно', null, { hidden: true }));
 export const ITEM = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
+PACKS.ny = { title: 'Новогодний набор', price: null, hidden: true, emotes: ['x_ny0', 'x_ny1', 'x_ny2', 'x_ny3', 'x_ny4', 'x_ny5', 'x_ny6', 'x_ny7'] };
+// что можно выдать промокодом
+export const PROMO_REWARDS = {
+  ny_all: { title: 'Весь новогодний набор', items: [...ITEMS.filter((i) => i.hidden).map((i) => i.id), 'pack:ny'] },
+  ...Object.fromEntries(ITEMS.filter((i) => i.hidden).map((i) => [i.id, { title: i.title, items: [i.id] }])),
+  'pack:ny': { title: 'Новогодние эмоции', items: ['pack:ny'] },
+};
 
 // Достижения: метрика игрока, цель, награда (предмет или эмоция). Метрики считает банк.
 const ach = (id, title, desc, icon, metric, goal, reward = null) => ({ id, title, desc, icon, metric, goal, reward });

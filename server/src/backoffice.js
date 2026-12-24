@@ -1,5 +1,6 @@
 // Бэк-офис банка: аудит, антифрод, санкции, поддержка, жалобы, промокоды, отчёты, честность раздач,
 // kill switch и очистка данных. Методы подмешиваются в класс Bank (this.one/all/run/tx/cfg — оттуда).
+import { PROMO_REWARDS } from './shop.js';
 import { fail } from './errors.js';
 import { MICRO, fmt } from './money.js';
 import { sendMessage, tgCall, tgUpload } from './tg.js';
@@ -24,6 +25,7 @@ export const BO_SCHEMA = [
     status TEXT NOT NULL DEFAULT 'open', resolved INTEGER, note TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS promos (code TEXT PRIMARY KEY, amount INTEGER NOT NULL, max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL DEFAULT 0,
     created INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1)`,
+  `CREATE TABLE IF NOT EXISTS promo_items (code TEXT PRIMARY KEY, reward TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS promo_uses (code TEXT NOT NULL, user INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (code, user))`,
   `CREATE TABLE IF NOT EXISTS tickets (id INTEGER PRIMARY KEY AUTOINCREMENT, user INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', ts INTEGER NOT NULL, updated INTEGER NOT NULL,
     last TEXT NOT NULL DEFAULT '', kyc INTEGER NOT NULL DEFAULT 0)`,
@@ -378,20 +380,22 @@ export const backoffice = {
   },
 
   // ---- промокоды ----
-  promoCreate({ code, amount, maxUses = 1, days = 0, note = '', actor }) {
+  promoCreate({ code, amount, maxUses = 1, days = 0, note = '', reward = '', actor }) {
     const c = String(code || '').trim().toUpperCase() || [...crypto.getRandomValues(new Uint8Array(6))].map((b) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
     if (!/^[A-Z0-9_-]{3,24}$/.test(c)) fail('Код: 3–24 символа, латиница, цифры, - и _');
-    if (!Number.isInteger(amount) || amount < 10_000 || amount > 1000 * MICRO) fail('Бонус от 0.01 до 1000 $');
+    if (reward && !PROMO_REWARDS[reward]) fail('Неизвестная награда');
+    if (!(reward && amount === 0) && (!Number.isInteger(amount) || amount < 10_000 || amount > 1000 * MICRO)) fail('Бонус от 0.01 до 1000 $');
     const uses = Math.max(1, Math.min(Number(maxUses) || 1, 1_000_000));
     if (this.one('SELECT 1 AS x FROM promos WHERE code = ?', c)) fail('Такой код уже есть');
     const expires = Number(days) > 0 ? Date.now() + Number(days) * DAY : 0;
     this.run('INSERT INTO promos (code, amount, max_uses, expires, created, note) VALUES (?, ?, ?, ?, ?, ?)', c, amount, uses, expires, Date.now(), clip(note, 120));
-    this.audit(actor, 'promo.create', c, null, { amount, maxUses: uses, expires }, note);
+    if (reward) this.run('INSERT INTO promo_items (code, reward) VALUES (?, ?)', c, reward);
+    this.audit(actor, 'promo.create', c, null, { reward, amount, maxUses: uses, expires }, note);
     return { code: c };
   },
 
   promoList() {
-    return { items: this.all(`SELECT p.*, (SELECT COUNT(DISTINCT pu.user) FROM promo_uses pu JOIN game_players g ON g.user = pu.user AND g.ts > pu.ts AND g.stake > 0 WHERE pu.code = p.code) AS played
+    return { rewards: Object.entries(PROMO_REWARDS).map(([id, r]) => ({ id, title: r.title })), items: this.all(`SELECT p.*, (SELECT reward FROM promo_items i WHERE i.code = p.code) AS reward, (SELECT COUNT(DISTINCT pu.user) FROM promo_uses pu JOIN game_players g ON g.user = pu.user AND g.ts > pu.ts AND g.stake > 0 WHERE pu.code = p.code) AS played
       FROM promos p ORDER BY created DESC LIMIT 200`) };
   },
 
@@ -417,10 +421,14 @@ export const backoffice = {
       if (this.one('SELECT 1 AS x FROM promo_uses WHERE code = ? AND user = ?', c, user.id)) fail('Вы уже использовали этот промокод');
       this.run('INSERT INTO promo_uses (code, user, ts) VALUES (?, ?, ?)', c, user.id, Date.now());
       this.run('UPDATE promos SET uses = uses + 1 WHERE code = ?', c);
+      const reward = PROMO_REWARDS[this.one('SELECT reward FROM promo_items WHERE code = ?', c)?.reward];
+      for (const it of reward?.items || []) this.run("INSERT OR IGNORE INTO inventory (user, item, ts, src) VALUES (?, ?, ?, 'promo')", user.id, it, Date.now());
       this.run('UPDATE users SET balance = balance + ?, bonus = bonus + ? WHERE id = ?', p.amount, p.amount, user.id);
-      this.logTx(user.id, 'promo', p.amount, c);
-      this.run('INSERT INTO revenue (ts, kind, amount, ref) VALUES (?, ?, ?, ?)', Date.now(), 'promo', -p.amount, c); // расход на бонусы — минус в P&L
-      return { ok: true, amount: p.amount, balance: this.one('SELECT balance FROM users WHERE id = ?', user.id).balance };
+      if (p.amount) {
+        this.logTx(user.id, 'promo', p.amount, c);
+        this.run('INSERT INTO revenue (ts, kind, amount, ref) VALUES (?, ?, ?, ?)', Date.now(), 'promo', -p.amount, c); // расход на бонусы — минус в P&L
+      }
+      return { ok: true, amount: p.amount, reward: reward?.title || '', balance: this.one('SELECT balance FROM users WHERE id = ?', user.id).balance };
     });
   },
 

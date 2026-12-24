@@ -236,16 +236,17 @@ SCREENS.recon = async () => {
 
 // ---------- промокоды ----------
 SCREENS.promo = async () => {
-  const { items } = await adminApi('promos');
+  const { items, rewards } = await adminApi('promos');
   body(`<div class="panel"><h3>Новый промокод</h3><input class="field" id="pcCode" maxlength="24" placeholder="Код (пусто — придумаем сами)" autocomplete="off">
       <div class="row2"><input class="field" id="pcAmt" inputmode="decimal" placeholder="Бонус, $"><input class="field" id="pcUses" inputmode="numeric" placeholder="Сколько игроков"></div>
       <div class="row2"><input class="field" id="pcDays" inputmode="numeric" placeholder="Срок, дней (пусто — бессрочно)"><input class="field" id="pcNote" maxlength="120" placeholder="Заметка: канал, акция"></div>
+      <select class="field" id="pcReward"><option value="">Без предмета (только бонус $)</option>${rewards.map((r) => `<option value="${r.id}">🎁 ${esc(r.title)}</option>`).join('')}</select><p class="note">С предметом бонус можно не указывать.</p>
       <button class="big" id="pcGo">Создать</button><p class="note">Каждый игрок активирует код один раз в «Кошельке». Вывести бонус можно после оборота ставок (настройка «Отыгрыш бонусов»).</p><div id="pcMsg"></div></div>
-    <div class="panel"><h3>Промокоды</h3>${items.map((p) => `<div class="li"><div><b>${esc(p.code)} · ${aUsd(p.amount)} $</b><span>использовано ${p.uses} из ${p.max_uses}${p.played ? ` · сыграли на деньги ${p.played}` : ''}${p.expires ? ` · до ${when(p.expires)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}</span></div>
+    <div class="panel"><h3>Промокоды</h3>${items.map((p) => `<div class="li"><div><b>${esc(p.code)} · ${aUsd(p.amount)} $${p.reward ? ` · 🎁 ${esc(rewards.find((r) => r.id === p.reward)?.title || p.reward)}` : ''}</b><span>использовано ${p.uses} из ${p.max_uses}${p.played ? ` · сыграли на деньги ${p.played}` : ''}${p.expires ? ` · до ${when(p.expires)}` : ''}${p.note ? ` · ${esc(p.note)}` : ''}</span></div>
       <button class="mini ${p.active ? '' : 'add'}" data-pc="${esc(p.code)}" data-on="${p.active ? 0 : 1}">${p.active ? 'Выключить' : 'Включить'}</button></div>`).join('') || '<div class="muted pad">Пока нет</div>'}</div>`);
   $('pcGo').onclick = async () => {
     try {
-      const r = await adminApi('promo/create', { code: $('pcCode').value, amount: Number(String($('pcAmt').value).replace(',', '.')), maxUses: Number($('pcUses').value) || 1, days: Number($('pcDays').value) || 0, note: $('pcNote').value });
+      const r = await adminApi('promo/create', { code: $('pcCode').value, amount: Number(String($('pcAmt').value).replace(',', '.')), maxUses: Number($('pcUses').value) || 1, days: Number($('pcDays').value) || 0, note: $('pcNote').value, reward: $('pcReward').value });
       await SCREENS.promo();
       say('pcMsg', `Создан код ${r.code}`);
     } catch (e) { say('pcMsg', e.message, true); }

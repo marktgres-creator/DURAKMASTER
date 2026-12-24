@@ -105,7 +105,7 @@ async function showWallet(notice = '') {
       try {
         const r = await api('promo', { code: $('promoIn').value });
         await loadWallet();
-        showWallet(`Бонус ${money(r.amount)} $ зачислен`);
+        showWallet([r.amount ? `Бонус ${money(r.amount)} $ зачислен` : '', r.reward ? `🎁 ${r.reward}: наденьте в магазине` : ''].filter(Boolean).join('. '));
       } catch (e) {
         $('promoErr').textContent = e.message;
       }

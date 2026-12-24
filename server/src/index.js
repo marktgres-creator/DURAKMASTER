@@ -72,7 +72,7 @@ const ADMIN = {
   complaints: ['a.complaints'], 'complaint/resolve': ['a.complaintResolve', (b) => ({ id: Number(b.id), resolution: String(b.resolution || '') })],
   tickets: ['a.tickets', (b) => ({ status: String(b.status || 'open'), category: String(b.category || ''), mine: b.mine === true })], 'ticket/assign': ['a.ticketAssign', (b) => ({ id: Number(b.id), unassign: b.unassign === true })], ticket: ['a.ticket', (b) => ({ id: Number(b.id) })], 'ticket/reply': ['a.ticketReply', (b) => ({ id: Number(b.id), text: String(b.text || ''), close: b.close === true })],
   'ticket/close': ['a.ticketClose', (b) => ({ id: Number(b.id) })],
-  promos: ['a.promos'], 'promo/create': ['a.promoCreate', (b) => ({ code: String(b.code || ''), amount: money(b.amount), maxUses: Number(b.maxUses) || 1, days: Number(b.days) || 0, note: String(b.note || '') })],
+  promos: ['a.promos'], 'promo/create': ['a.promoCreate', (b) => ({ code: String(b.code || ''), amount: money(b.amount), maxUses: Number(b.maxUses) || 1, days: Number(b.days) || 0, note: String(b.note || ''), reward: String(b.reward || '') })],
   'promo/toggle': ['a.promoToggle', (b) => ({ code: String(b.code), active: !!b.active })],
   pnl: ['a.pnl'], dash: ['a.dash'], boosts: ['a.boostEcon'], games: ['a.games', (b) => ({ user: Number(b.user) || 0, ref: String(b.ref || ''), limit: b.limit })], rng: ['a.rng'], recon: ['a.recon'],
   chart: ['a.chart', (b) => ({ metric: String(b.metric || 'revenue'), range: String(b.range || 'month') })], refs: ['a.refs'],
