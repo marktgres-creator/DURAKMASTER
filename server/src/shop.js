@@ -220,3 +220,10 @@ export const statusOf = (turnover30) => [...STATUSES].reverse().find((s) => turn
 
 // Шанс выпадения редкой эмоции за победу.
 export const DROP_CHANCE = { free: 0.02, paid: 0.05 };
+
+// Что можно разыграть в турнире: любой платный или редкий предмет, набор эмоций или новогодний комплект.
+export const CUP_REWARDS = {
+  ...PROMO_REWARDS,
+  ...Object.fromEntries(ITEMS.filter((i) => i.price !== 0).map((i) => [i.id, { title: i.title, items: [i.id] }])),
+  ...Object.fromEntries(Object.entries(PACKS).filter(([, p]) => p.price !== 0).map(([k, p]) => [`pack:${k}`, { title: `Эмоции «${p.title}»`, items: [`pack:${k}`] }])),
+};

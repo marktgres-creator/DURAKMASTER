@@ -496,7 +496,7 @@ SCREENS.spec = async ({ id }) => {
 // ---------- турниры ----------
 const CUPST = { reg: 'регистрация', running: 'идёт', done: 'завершён', cancelled: 'отменён' };
 SCREENS.cups = async () => {
-  const { items } = await adminApi('cups');
+  const { items, rewards } = await adminApi('cups');
   const soon = new Date(Date.now() + 3600_000 + 3 * 3600_000).toISOString().slice(0, 16);
   body(`<div class="panel"><h3>Новый турнир</h3><input class="field" id="cTitle" maxlength="60" placeholder="Название">
       <label class="fld"><span>Взнос, $</span><input class="field" id="cBuy" type="number" step="0.01" value="1"></label><label class="fld"><span>Комиссия, %</span><input class="field" id="cFee" type="number" step="0.5" value="10"></label>
@@ -507,6 +507,7 @@ SCREENS.cups = async () => {
       <h3>Призы, % фонда</h3><div class="row4"><label class="fld"><span>1 место</span><input class="field" id="cP1" type="number" step="0.5" value="50"></label><label class="fld"><span>2 место</span><input class="field" id="cP2" type="number" step="0.5" value="25"></label>
       <label class="fld"><span>3–4, каждому</span><input class="field" id="cP3" type="number" step="0.5" value="12.5"></label><label class="fld"><span>5–8, каждому</span><input class="field" id="cP4" type="number" step="0.5" value="0"></label></div>
       <p class="note">1 + 2 + 2×(3–4) + 4×(5–8) = 100%. Фонд = взносы − комиссия. Не набралось к старту — отмена с возвратом. Неявка на матч — поражение через ${'3'} мин (меняется в настройках).</p>
+      <h3>Призы-косметика</h3>${['1 место', '2 место', '3–4, каждому', '5–8, каждому'].map((t, i) => `<label class="fld"><span>${t}</span><select class="field" data-gift="${i}"><option value="">Без предмета</option>${rewards.map((r) => `<option value="${r.id}">🎁 ${esc(r.title)}</option>`).join('')}</select></label>`).join('')}
       <button class="big" id="cGo">Создать турнир</button><div id="cMsg"></div></div>
     <div class="panel"><h3>Турниры</h3>${items.map((c) => `<div class="li col"><div><b>🏆 ${esc(c.title)} · ${CUPST[c.status]}${c.status === 'running' ? `, раунд ${c.round}` : ''}</b>
       <span>взнос ${aUsd(c.buyin)} $ · комиссия ${c.fee_pct}% · игроков ${c.players}/${c.max_players} · старт ${when(c.start_at)}${c.pool ? ` · фонд ${aUsd(c.pool)} $` : ''}</span>${c.note ? `<span>${esc(c.note)}</span>` : ''}</div>
@@ -515,7 +516,8 @@ SCREENS.cups = async () => {
     const at = Date.parse(`${$('cAt').value}:00+03:00`);
     try {
       await adminApi('cup/create', { title: $('cTitle').value, buyin: Number($('cBuy').value), feePct: Number($('cFee').value), maxPlayers: Number($('cMax').value), minPlayers: Number($('cMin').value),
-        startAt: at, deckSize: Number($('cDeck').value), transfer: $('cTr').checked, cheat: $('cCh').checked, payouts: ['cP1', 'cP2', 'cP3', 'cP4'].map((k) => Number($(k).value)) });
+        startAt: at, deckSize: Number($('cDeck').value), transfer: $('cTr').checked, cheat: $('cCh').checked, payouts: ['cP1', 'cP2', 'cP3', 'cP4'].map((k) => Number($(k).value)),
+        prizes: [...document.querySelectorAll('[data-gift]')].map((s) => s.value) });
       await SCREENS.cups();
       say('cMsg', 'Турнир создан — игроки видят его в разделе «Турниры». Объявите в канале!');
     } catch (e) { say('cMsg', e.message, true); }

@@ -2,6 +2,7 @@
 // Матч играется на обычном столе (Room) без ставки; итог стол сообщает сюда, банк ведёт сетку и в конце платит призы.
 // Методы подмешиваются в Bank (this.one/all/run/tx/cfg/audit/wake оттуда).
 import { fail } from './errors.js';
+import { CUP_REWARDS } from './shop.js';
 import { MICRO, fmt } from './money.js';
 import { sendMessage, appButton } from './tg.js';
 
@@ -36,7 +37,7 @@ export const cups = {
   },
 
   // ---- админка ----
-  async cupCreate({ title, buyin, feePct = 10, maxPlayers = 8, minPlayers = 4, startAt, deckSize = 36, transfer = false, cheat = false, payouts = DEFAULT_CUP_PAYOUTS, actor }) {
+  async cupCreate({ title, buyin, feePct = 10, maxPlayers = 8, minPlayers = 4, startAt, deckSize = 36, transfer = false, cheat = false, payouts = DEFAULT_CUP_PAYOUTS, prizes = [], actor }) {
     const t = clip(String(title || '').trim(), 60);
     if (!t) fail('Назовите турнир');
     if (!Number.isInteger(buyin) || buyin < 0 || buyin > 1000 * MICRO || buyin % 10_000) fail('Взнос от 0 до 1000 $, кратно центу');
@@ -49,7 +50,9 @@ export const cups = {
     if (!(at > Date.now() + MIN)) fail('Старт — не раньше чем через минуту');
     const p = (Array.isArray(payouts) ? payouts : []).map(Number);
     if (p.length !== 4 || p.some((x) => !(x >= 0)) || Math.abs(p[0] + p[1] + 2 * p[2] + 4 * p[3] - 100) > 0.01) fail('Призы: 1 место + 2 место + 2×(3–4) + 4×(5–8) = 100%');
-    const opts = { deckSize: [24, 36, 52].includes(Number(deckSize)) ? Number(deckSize) : 36, transfer: !!transfer, cheat: !!cheat };
+    const items = [0, 1, 2, 3].map((i) => String(prizes?.[i] || '')); // косметика: 1, 2, 3–4 и 5–8 места
+    if (items.some((x) => x && !Object.hasOwn(CUP_REWARDS, x))) fail('Неизвестный приз');
+    const opts = { prizes: items, deckSize: [24, 36, 52].includes(Number(deckSize)) ? Number(deckSize) : 36, transfer: !!transfer, cheat: !!cheat };
     this.run('INSERT INTO cups (title, buyin, fee_pct, max_players, min_players, start_at, opts, payouts, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       t, buyin, fee, Number(maxPlayers), min, at, JSON.stringify(opts), JSON.stringify(p), Date.now());
     const id = this.one('SELECT MAX(id) AS id FROM cups').id;
@@ -60,6 +63,7 @@ export const cups = {
 
   cupAdminList() {
     return {
+      rewards: Object.entries(CUP_REWARDS).map(([id, r]) => ({ id, title: r.title })),
       items: this.all(`SELECT c.*, (SELECT COUNT(*) FROM cup_players p WHERE p.cup = c.id) AS players FROM cups c ORDER BY CASE WHEN c.status IN ('reg', 'running') THEN 0 ELSE 1 END, c.start_at DESC LIMIT 60`)
         .map((c) => ({ ...c, opts: JSON.parse(c.opts), payouts: JSON.parse(c.payouts) })),
     };
@@ -99,7 +103,7 @@ export const cups = {
     const opts = typeof c.opts === 'string' ? JSON.parse(c.opts) : c.opts;
     const payouts = typeof c.payouts === 'string' ? JSON.parse(c.payouts) : c.payouts;
     const pool = c.status === 'reg' ? Math.floor(c.buyin * c.players * (1 - c.fee_pct / 100)) : c.pool;
-    return { id: c.id, title: c.title, buyin: c.buyin, feePct: c.fee_pct, max: c.max_players, min: c.min_players, startAt: c.start_at, status: c.status, players: c.players, opts, payouts, pool, round: c.round, joined: !!joined };
+    return { id: c.id, title: c.title, buyin: c.buyin, feePct: c.fee_pct, max: c.max_players, min: c.min_players, startAt: c.start_at, status: c.status, players: c.players, opts, payouts, pool, gifts: (opts.prizes || []).map((x) => CUP_REWARDS[x]?.title || ''), round: c.round, joined: !!joined };
   },
 
   cupJoin({ user, id }) {
@@ -286,7 +290,12 @@ export const cups = {
       used += v;
     }
     prizes.set(champion, c.pool - used); // победителю — остаток, включая доли пустых мест и округления
+    // косметика по местам; выдаётся и тогда, когда денежный приз равен нулю
+    const giftOf = (place) => CUP_REWARDS[c.opts.prizes?.[[1, 2, 3, 5].indexOf(place)]];
     this.tx(() => {
+      for (const p of players) {
+        for (const it of giftOf(p.place)?.items || []) this.run("INSERT OR IGNORE INTO inventory (user, item, ts, src) VALUES (?, ?, ?, 'cup')", p.user, it, Date.now());
+      }
       for (const [user, v] of prizes) {
         if (v <= 0) continue;
         this.run('UPDATE users SET balance = balance + ?, won = won + ? WHERE id = ?', v, v, user);
@@ -297,6 +306,8 @@ export const cups = {
     });
     for (const p of players) {
       const v = prizes.get(p.user) || 0;
+      const gift = giftOf(p.place);
+      if (gift) this.cupTell(p.user, `🎁 Приз турнира «${c.title}»: ${gift.title}. Наденьте в магазине.`);
       this.cupTell(p.user, p.user === champion ? `🏆 Вы выиграли турнир «${c.title}»! Приз ${fmt(v)} $ уже на балансе.` : v ? `🏆 Турнир «${c.title}» завершён: ваше место ${p.place}, приз ${fmt(v)} $ на балансе.` : `🏆 Турнир «${c.title}» завершён. Спасибо за игру!`);
     }
     return { ok: true };

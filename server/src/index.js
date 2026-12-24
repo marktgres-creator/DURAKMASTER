@@ -78,7 +78,7 @@ const ADMIN = {
   chart: ['a.chart', (b) => ({ metric: String(b.metric || 'revenue'), range: String(b.range || 'month') })], refs: ['a.refs'],
   cups: ['a.cups'], cup: ['a.cup', (b) => ({ id: Number(b.id) })], 'cup/cancel': ['a.cupCancel', (b) => ({ id: Number(b.id), reason: String(b.reason || '') })],
   'cup/create': ['a.cupCreate', (b) => ({ title: String(b.title || ''), buyin: b.buyin === 0 || b.buyin === '0' ? 0 : money(b.buyin), feePct: Number(b.feePct), maxPlayers: Number(b.maxPlayers), minPlayers: Number(b.minPlayers),
-    startAt: Number(b.startAt), deckSize: Number(b.deckSize), transfer: b.transfer === true, cheat: b.cheat === true, payouts: Array.isArray(b.payouts) ? b.payouts.slice(0, 4) : undefined })],
+    startAt: Number(b.startAt), deckSize: Number(b.deckSize), transfer: b.transfer === true, cheat: b.cheat === true, payouts: Array.isArray(b.payouts) ? b.payouts.slice(0, 4) : undefined, prizes: Array.isArray(b.prizes) ? b.prizes.slice(0, 4).map(String) : [] })],
   replay: ['a.replay', (b) => ({ ref: String(b.ref || '') })],
   kill: ['a.kill', (b) => ({ on: !!b.on, reason: String(b.reason || '') })], counts: ['a.counts'],
   wipe: ['a.wipe', (b) => ({ what: Array.isArray(b.what) ? b.what.map(String) : [], confirm: String(b.confirm || '') })],

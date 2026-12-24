@@ -202,11 +202,20 @@ async function showCup(id, from) {
   const c = d.cup;
   const roundName = (i, n) => (n - i === 1 ? 'Финал' : n - i === 2 ? 'Полуфинал' : n - i === 3 ? '1/4 финала' : `Раунд ${i + 1}`);
   const total = c.status === 'reg' ? 0 : Math.log2(d.size || 2);
+  // таблица призов: что достаётся за каждое место и кто уже его занял
+  const prizeRows = [['🥇', '1 место', 1], ['🥈', '2 место', 2], ['🥉', '3–4 место', 3], ['🏅', '5–8 место', 5]].map(([icon, label, place], i) => {
+    const sum = Math.floor((c.pool * c.payouts[i]) / 100);
+    const gift = c.gifts?.[i];
+    if (!sum && !gift) return '';
+    const who = d.players.filter((p) => p.place === place).map((p) => esc(p.name)).join(', ');
+    return `<div class="li"><div><b>${icon} ${label}${who ? ` — ${who}` : ''}</b><span>${gift ? `🎁 ${esc(gift)}` : 'деньгами'}</span></div>${sum ? `<em>${money(sum)} $</em>` : ''}</div>`;
+  }).join('');
   $('tcBody').innerHTML = `<div class="panel"><h3>🏆 ${esc(c.title)}</h3><div class="kv"><span>Статус</span><b>${CUP_STATUS[c.status]}</b><span>Призовой фонд</span><b>${money(c.pool)} $</b>
       <span>Призы</span><b>1 — ${c.payouts[0]}%, 2 — ${c.payouts[1]}%${c.payouts[2] ? `, 3–4 — по ${c.payouts[2]}%` : ''}${c.payouts[3] ? `, 5–8 — по ${c.payouts[3]}%` : ''}</b></div>
       ${d.myRoom ? `<button class="big" id="toMatch">🃏 К моему матчу</button>` : ''}</div>
     ${d.rounds.length ? `<div class="bracket">${d.rounds.map((r, i) => `<div class="bcol"><h4>${roundName(i, total)}</h4>${r.map((m) => `<div class="bm ${m.mine ? 'mine' : ''} ${m.status}"><span class="${m.winner === 'a' ? 'w' : m.winner === 'b' ? 'l' : ''}">${esc(m.a)}</span><span class="${m.winner === 'b' ? 'w' : m.winner === 'a' ? 'l' : ''}">${esc(m.b)}</span>${m.note ? `<em>${esc(m.note)}</em>` : m.status === 'live' ? '<em>идёт</em>' : ''}</div>`).join('')}</div>`).join('')}</div>` : ''}
-    <div class="panel"><h3>Участники · ${d.players.length}</h3>${d.players.map((p) => `<div class="li ${p.me ? 'mine' : ''}"><div><b>${p.place ? `${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : `${p.place}–${p.place * 2 - 1}`} ` : ''}${esc(p.name)}</b><span>${p.status === 'in' ? 'в игре' : p.status === 'won' ? 'победитель' : 'выбыл'}</span></div>${p.prize ? `<em>+${money(p.prize)} $</em>` : ''}</div>`).join('') || '<div class="muted pad">Пока никто не записался</div>'}</div>`;
+    ${prizeRows ? `<div class="panel"><h3>Призы</h3>${prizeRows}</div>` : ''}
+    <div class="panel"><h3>Участники · ${d.players.length}</h3>${d.players.map((p) => `<div class="li ${p.me ? 'mine' : ''}"><div><b>${p.place ? `${p.place === 1 ? '🥇' : p.place === 2 ? '🥈' : p.place === 3 ? '🥉' : `${p.place}–${p.place * 2 - 1}`} ` : ''}${esc(p.name)}</b><span>${p.status === 'in' ? 'в игре' : p.status === 'won' ? 'победитель' : 'выбыл'}${c.gifts?.[[1, 2, 3, 5].indexOf(p.place)] ? ` · 🎁 ${esc(c.gifts[[1, 2, 3, 5].indexOf(p.place)])}` : ''}</span></div>${p.prize ? `<em>+${money(p.prize)} $</em>` : ''}</div>`).join('') || '<div class="muted pad">Пока никто не записался</div>'}</div>`;
   if ($('toMatch')) $('toMatch').onclick = () => join(d.myRoom);
 }
 
