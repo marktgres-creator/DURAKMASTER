@@ -1,28 +1,28 @@
-.back_s01 { --back-bg: url(assets/back/01.webp?v=2) center / cover; --back-edge: #8e3a3f; }
-.back_s02 { --back-bg: url(assets/back/02.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s03 { --back-bg: url(assets/back/03.webp?v=2) center / cover; --back-edge: #3f6197; }
-.back_s04 { --back-bg: url(assets/back/04.webp?v=2) center / cover; --back-edge: #a98a55; }
-.back_s05 { --back-bg: url(assets/back/05.webp?v=2) center / cover; --back-edge: #8e3a3f; }
-.back_s06 { --back-bg: url(assets/back/06.webp?v=2) center / cover; --back-edge: #3f7452; }
-.back_s07 { --back-bg: url(assets/back/07.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s08 { --back-bg: url(assets/back/08.webp?v=2) center / cover; --back-edge: #6d4a8c; }
-.back_s09 { --back-bg: url(assets/back/09.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s10 { --back-bg: url(assets/back/10.webp?v=2) center / cover; --back-edge: #3f6197; }
-.back_s11 { --back-bg: url(assets/back/11.webp?v=2) center / cover; --back-edge: #a98a55; }
-.back_s12 { --back-bg: url(assets/back/12.webp?v=2) center / cover; --back-edge: #8e3a3f; }
-.back_s13 { --back-bg: url(assets/back/13.webp?v=2) center / cover; --back-edge: #a98a55; }
-.back_s14 { --back-bg: url(assets/back/14.webp?v=2) center / cover; --back-edge: #6d4a8c; }
-.back_s15 { --back-bg: url(assets/back/15.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s16 { --back-bg: url(assets/back/16.webp?v=2) center / cover; --back-edge: #3f6197; }
-.back_s17 { --back-bg: url(assets/back/17.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s18 { --back-bg: url(assets/back/18.webp?v=2) center / cover; --back-edge: #8e3a3f; }
-.back_s19 { --back-bg: url(assets/back/19.webp?v=2) center / cover; --back-edge: #a98a55; }
-.back_s20 { --back-bg: url(assets/back/20.webp?v=2) center / cover; --back-edge: #3f7452; }
-.back_s21 { --back-bg: url(assets/back/21.webp?v=2) center / cover; --back-edge: #8e3a3f; }
-.back_s22 { --back-bg: url(assets/back/22.webp?v=2) center / cover; --back-edge: #3f6197; }
-.back_s23 { --back-bg: url(assets/back/23.webp?v=2) center / cover; --back-edge: #777a82; }
-.back_s24 { --back-bg: url(assets/back/24.webp?v=2) center / cover; --back-edge: #6d4a8c; }
-.back_s25 { --back-bg: url(assets/back/25.webp?v=2) center / cover; --back-edge: #a98a55; }
+.back_s01 { --back-bg: url(assets/back/01.svg?v=3) center / cover; --back-size: cover; --back-edge: #8e3a3f; }
+.back_s02 { --back-bg: url(assets/back/02.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s03 { --back-bg: url(assets/back/03.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f6197; }
+.back_s04 { --back-bg: url(assets/back/04.svg?v=3) center / cover; --back-size: cover; --back-edge: #a98a55; }
+.back_s05 { --back-bg: url(assets/back/05.svg?v=3) center / cover; --back-size: cover; --back-edge: #8e3a3f; }
+.back_s06 { --back-bg: url(assets/back/06.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f7452; }
+.back_s07 { --back-bg: url(assets/back/07.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s08 { --back-bg: url(assets/back/08.svg?v=3) center / cover; --back-size: cover; --back-edge: #6d4a8c; }
+.back_s09 { --back-bg: url(assets/back/09.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s10 { --back-bg: url(assets/back/10.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f6197; }
+.back_s11 { --back-bg: url(assets/back/11.svg?v=3) center / cover; --back-size: cover; --back-edge: #a98a55; }
+.back_s12 { --back-bg: url(assets/back/12.svg?v=3) center / cover; --back-size: cover; --back-edge: #8e3a3f; }
+.back_s13 { --back-bg: url(assets/back/13.svg?v=3) center / cover; --back-size: cover; --back-edge: #a98a55; }
+.back_s14 { --back-bg: url(assets/back/14.svg?v=3) center / cover; --back-size: cover; --back-edge: #6d4a8c; }
+.back_s15 { --back-bg: url(assets/back/15.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s16 { --back-bg: url(assets/back/16.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f6197; }
+.back_s17 { --back-bg: url(assets/back/17.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s18 { --back-bg: url(assets/back/18.svg?v=3) center / cover; --back-size: cover; --back-edge: #8e3a3f; }
+.back_s19 { --back-bg: url(assets/back/19.svg?v=3) center / cover; --back-size: cover; --back-edge: #a98a55; }
+.back_s20 { --back-bg: url(assets/back/20.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f7452; }
+.back_s21 { --back-bg: url(assets/back/21.svg?v=3) center / cover; --back-size: cover; --back-edge: #8e3a3f; }
+.back_s22 { --back-bg: url(assets/back/22.svg?v=3) center / cover; --back-size: cover; --back-edge: #3f6197; }
+.back_s23 { --back-bg: url(assets/back/23.svg?v=3) center / cover; --back-size: cover; --back-edge: #777a82; }
+.back_s24 { --back-bg: url(assets/back/24.svg?v=3) center / cover; --back-size: cover; --back-edge: #6d4a8c; }
+.back_s25 { --back-bg: url(assets/back/25.svg?v=3) center / cover; --back-size: cover; --back-edge: #a98a55; }
 .face_s01 .card:not(.back) .face { background: #eeedea; color: #24252a; box-shadow: inset 0 0 0 2px #d4d2cc, 0 6px 12px #0008; }
 .face_s01 .card.red:not(.back) .face { color: #8f2f34; }
 .face_s01 .card:not(.back) .court { background: none; border-color: #d4d2cc; }
@@ -100,13 +100,13 @@
 .face_s25 .card:not(.back) .court { background: none; border-color: #9fb2cb; }
 img.stk { object-fit: contain; }
 [class*="back_s"] .back .face, .pvcard[class*="back_s"] .face, .pvcard.back[class*="back_s"] { border: 0 !important; }
-.back_s04 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/04.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s10 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/10.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s13 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/13.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s14 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/14.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s18 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/18.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s20 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/20.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
-.back_s25 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/25.webp?v=2) center / cover; --back-size: 300% 100%, 100% 100%; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s04 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/04.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s10 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/10.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s13 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/13.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s14 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/14.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s18 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/18.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s20 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/20.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
+.back_s25 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/25.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
 .face_s04 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
 .face_s10 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
 .face_s16 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
