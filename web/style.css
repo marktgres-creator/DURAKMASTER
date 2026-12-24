@@ -682,6 +682,11 @@ body.felt_gold #board::before { content: ''; display: block; position: absolute;
 @keyframes sheen { from { background-position: 150% 0; } to { background-position: -100% 0; } }
 .felt_marble { --felt-bg: radial-gradient(ellipse at 30% 20%, #ffffff40, #0000 40%), repeating-linear-gradient(120deg, #ffffff10 0 3px, #0000 3px 26px), linear-gradient(135deg, #3e4a5c, #1f2733 60%, #36404f); }
 
+/* превью в магазине не должны наследовать анимацию от надетой косметики */
+:where(.pvcard.back) { --back-anim: none; --back-size: auto; --back-edge: #fbfbf6; }
+:where(.pv-bg) { --bg-anim: none; --bg-size: auto; }
+:where(.pv-felt) { --face-anim: none; }
+
 /* ---- рубашки карт ---- */
 .back .face { background: var(--back-bg, repeating-linear-gradient(0deg, #ffffff55 0 2px, #0000 2px 9px), repeating-linear-gradient(90deg, #ffffff55 0 2px, #0000 2px 9px), linear-gradient(135deg, #58b27a, #2f8553)) !important;
   background-size: var(--back-size, auto) !important; animation: var(--back-anim, none); border-color: var(--back-edge, #fbfbf6) !important; }

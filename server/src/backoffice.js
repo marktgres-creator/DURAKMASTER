@@ -45,6 +45,7 @@ export const BO_COLUMNS = [
   ['users', 'bonus INTEGER NOT NULL DEFAULT 0'], ['users', "terms_v TEXT NOT NULL DEFAULT ''"], ['users', 'terms_at INTEGER NOT NULL DEFAULT 0'],
   ['games', "seed TEXT NOT NULL DEFAULT ''"], ['games', "commit_hash TEXT NOT NULL DEFAULT ''"], ['games', "status TEXT NOT NULL DEFAULT 'done'"], ['games', 'deck_size INTEGER NOT NULL DEFAULT 0'],
   ['deposits', 'paid_amount INTEGER NOT NULL DEFAULT -1'],
+  ['withdrawals', "address TEXT NOT NULL DEFAULT ''"],
 ];
 
 export const ROLES = ['money', 'withdrawals', 'players', 'tables', 'support', 'settings', 'moderation'];

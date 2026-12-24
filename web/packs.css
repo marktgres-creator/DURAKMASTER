@@ -107,10 +107,11 @@ img.stk { object-fit: contain; }
 .back_s18 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/18.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
 .back_s20 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/20.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
 .back_s25 { --back-bg: linear-gradient(115deg, #0000 40%, #ffffff38 50%, #0000 60%), url(assets/back/25.svg?v=3) center / cover; --back-size: 300% 100%, cover; --back-anim: bgflow 4s ease-in-out infinite; }
-.face_s04 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
-.face_s10 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
-.face_s16 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
-.face_s22 .card:not(.back) .face { animation: skinglow 2.6s ease-in-out infinite; }
+.face_s04 { --face-anim: skinglow 2.6s ease-in-out infinite; }
+.face_s10 { --face-anim: skinglow 2.6s ease-in-out infinite; }
+.face_s16 { --face-anim: skinglow 2.6s ease-in-out infinite; }
+.face_s22 { --face-anim: skinglow 2.6s ease-in-out infinite; }
+[class*="face_s"] .card:not(.back) .face { animation: var(--face-anim, none); }
 @keyframes skinglow { 50% { filter: brightness(1.18) drop-shadow(0 0 4px #ffffff55); } }
 @keyframes emofloat { 50% { transform: translateY(-7%); } }
 @keyframes emoflame { 0%, 100% { filter: none; transform: scale(1); } 40% { filter: brightness(1.3); transform: scale(1.07) rotate(-2deg); } 70% { transform: scale(.97) rotate(2deg); } }

@@ -216,6 +216,7 @@ SCREENS.pnl = async (days = 30) => {
 };
 
 // ---------- выводы: очередь, причина отказа, сколько ждут ----------
+const WD_CHAIN = [['paid', 'Отправил — отметить'], ['reject', 'Отклонить']];
 const WD_ACTIONS = { review: [['approve', 'Выплатить'], ['reject', 'Отклонить']], processing: [['retry', 'Повторить'], ['refund', 'Вернуть']] };
 SCREENS.wd = async (status = 'review') => {
   const { items } = await adminApi('withdrawals', { status: status === 'all' ? '' : status });
@@ -223,16 +224,19 @@ SCREENS.wd = async (status = 'review') => {
     <div class="panel">${items.map((w) => `<div class="li col"><div><b>${userLink(w.user, w.name)} · ${aUsd(w.amount)} $</b>
       <span>${PROVIDER_NAMES[w.provider]} · комиссия ${aUsd(w.fee)} · ${when(w.ts)} (${ago(w.ts)} назад) · <i>${STATUS[w.status] || w.status}</i></span>
       <span class="tags">${Date.now() - w.user_created < 2 * 86400000 ? '<i class="tag warn">новый аккаунт</i>' : ''}${w.frozen ? '<i class="tag bad">заморожен</i>' : ''}${w.watch ? '<i class="tag warn">наблюдение</i>' : ''}</span>
+      ${w.address ? `<span style="user-select:all;word-break:break-all">${esc(w.address)}</span>` : ''}
       ${w.note ? `<span class="warn">${esc(w.note)}</span>` : ''}</div>
-      <div class="acts">${(WD_ACTIONS[w.status] || []).map(([a, t]) => `<button class="mini ${a === 'approve' || a === 'retry' ? 'add' : ''}" data-wd="${esc(w.id)}" data-a="${a}">${t}</button>`).join('')}</div></div>`).join('') || '<div class="muted pad">Пусто — все заявки обработаны</div>'}</div>
+      <div class="acts">${((w.address && w.status === 'review' ? WD_CHAIN : WD_ACTIONS[w.status]) || []).map(([a, t]) => `<button class="mini ${['approve', 'retry', 'paid'].includes(a) ? 'add' : ''}" data-wd="${esc(w.id)}" data-a="${a}">${t}</button>`).join('')}</div></div>`).join('') || '<div class="muted pad">Пусто — все заявки обработаны</div>'}</div>
     <p class="note">Выплаты больше автолимита, новых аккаунтов, игроков под наблюдением и с тревогами антифрода ждут здесь. Крупные — только с кодом из бота.</p>`);
   bindUsers('wd');
   on('#wdSeg button', (d) => SCREENS.wd(d.v));
   on('[data-wd]', async (d) => {
     let reason = '';
+    let txid = '';
+    if (d.a === 'paid') { txid = await askText('Хеш транзакции (после того как вы отправили перевод):', 'hash'); if (txid == null) return; }
     if (d.a === 'reject') { reason = await askText('Причина отказа (игрок получит её в боте):', 'например: требуется верификация'); if (reason == null) return; }
     if (d.a === 'refund' && !confirm('Деньги вернутся игроку на баланс. Продолжить?')) return;
-    try { await adminApi('withdrawal', { id: d.wd, action: d.a, reason }); } catch (e) { alert(e.message); }
+    try { await adminApi('withdrawal', { id: d.wd, action: d.a, reason, txid }); } catch (e) { alert(e.message); }
     SCREENS.wd(status);
   });
 };

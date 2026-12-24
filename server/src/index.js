@@ -62,7 +62,7 @@ const allowed = (staff, need) => staff.owner || (need !== 'owner' && (need === n
 const ADMIN = {
   secrets: ['a.secrets'], 'secrets/set': ['a.secretSet', (b) => ({ name: String(b.name || ''), value: String(b.value || '') })],
   summary: ['a.summary'], badges: ['a.badges'], users: ['a.users'], user: ['a.user', (b) => ({ id: Number(b.id) })], withdrawals: ['a.withdrawals'],
-  withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || '') })],
+  withdrawal: ['a.withdrawal', (b) => ({ id: String(b.id), action: String(b.action), reason: String(b.reason || ''), txid: String(b.txid || '') })],
   settings: ['a.settings'], ban: ['a.ban', (b) => ({ id: Number(b.id), banned: !!b.banned })], probe: ['a.probe'], plog: ['a.plog'], credit: ['a.credit', (b) => ({ id: String(b.id) })],
   adjust: ['a.adjust', (b) => ({ id: Number(b.id), dir: String(b.dir), amount: money(b.amount), all: b.all === true, note: String(b.note || '') })],
   topup: ['a.topup', (b) => ({ provider: String(b.provider), amount: money(b.amount) })], topups: ['a.topups'], 'topup/check': ['a.topupCheck', (b) => ({ id: String(b.id) })],
@@ -113,7 +113,7 @@ async function api(request, env, url) {
     case 'history': return rpc(env, { op: 'history', user: u });
     case 'deposit': return rpc(env, { op: 'deposit', user: u, provider: String(body.provider), amount: money(body.amount) });
     case 'deposit/check': return rpc(env, { op: 'depositCheck', user: u, id: String(body.id) });
-    case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount) });
+    case 'withdraw': return rpc(env, { op: 'withdraw', user: u, provider: String(body.provider), amount: money(body.amount), address: String(body.address || '') });
     case 'promo': return rpc(env, { op: 'promo', user: u, code: String(body.code || '') });
     case 'shop': return rpc(env, { op: 'shop', user: u });
     case 'buy': return rpc(env, { op: 'buy', user: u, item: String(body.item || ''), currency: body.currency === 'coins' ? 'coins' : 'usd' });

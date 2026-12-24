@@ -5,6 +5,8 @@ const toMicros = (x) => Math.round(Number(String(x).replace(',', '.')) * 1e6);
 const feeOf = (amount, c) => Math.ceil(((amount * c.feePct) / 100 + c.feeFixed) / 10000 - 1e-9) * 10000; // как на сервере: вверх до цента
 const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket', ton: 'USDT TON', toncoin: 'TON', trc20: 'USDT TRC20', erc20: 'USDT ERC20' };
 const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20'];
+const CHAIN_OUT = ['ton', 'trc20', 'erc20']; // ончейн-вывод, выплачивает администрация
+const offered = (k, mode) => !ONCHAIN.includes(k) || (wallet.cfg.providers[k] && (mode === 'deposit' || CHAIN_OUT.includes(k)));
 let wallet = null; // последний ответ /api/me
 
 async function api(path, body) {
@@ -116,37 +118,45 @@ async function showWallet(notice = '') {
 
 // Оба способа показываем всегда: недоступный (не подключён или выключен владельцем) виден, но неактивен.
 function providerSeg(selected) {
-  const on = Object.entries(wallet.cfg.providers).filter(([, v]) => v).map(([k]) => k);
+  const on = Object.entries(wallet.cfg.providers).filter(([k, v]) => v && offered(k, window.payMode)).map(([k]) => k);
   if (!on.length) return '<div class="muted pad">Способы оплаты пока недоступны</div>';
-  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => !ONCHAIN.includes(k) || (window.payMode === 'deposit' && wallet.cfg.providers[k])).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
+  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => offered(k, window.payMode)).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
 }
 
 function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = 'min' }) {
-  const c = wallet.cfg[cfgKey];
+  const base = wallet.cfg[cfgKey];
+  const isChain = () => cfgKey === 'withdraw' && CHAIN_OUT.includes(provider);
+  const rules = () => (isChain() ? { ...base, ...wallet.cfg.chainOut[provider] } : base);
   window.payMode = cfgKey;
-  let provider = Object.entries(wallet.cfg.providers).find(([k, v]) => v && (!ONCHAIN.includes(k) || cfgKey === 'deposit'))?.[0];
+  let provider = Object.entries(wallet.cfg.providers).find(([k, v]) => v && offered(k, cfgKey))?.[0];
   setScreen(`<div class="head"><h2>${title}</h2></div><div class="panel"><h3>Способ</h3>${providerSeg(provider)}
-    <h3>Сумма, $</h3><input class="field" id="amt" inputmode="decimal" autocomplete="off" placeholder="от ${money(c[minKey])}">
+    <h3>Сумма, $</h3><input class="field" id="amt" inputmode="decimal" autocomplete="off" placeholder="от ${money(base[minKey])}">
+    <div id="addrBox" hidden><h3>Адрес вашего кошелька</h3><input class="field" id="addr" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Адрес в выбранной сети"><p class="note">Выплату отправляет администрация вручную. Проверьте адрес и сеть: ошибочный перевод вернуть нельзя.</p></div>
     <div class="chips pick">${presets.map((p) => `<button data-p="${p}">${p}</button>`).join('')}</div><div class="calc" id="calc"></div></div>
     <p class="note">${hint}</p><button class="big" id="go" disabled>${button}</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   const calc = () => {
+    const c = rules();
     const a = toMicros($('amt').value);
+    $('addrBox').hidden = !isChain();
+    $('amt').placeholder = `от ${money(c[minKey])}`;
     const ok = a >= c[minKey] && (!c.max || a <= c.max);
     const f = ok ? feeOf(a, c) : 0;
-    $('go').disabled = !ok;
+    $('go').disabled = !ok || (isChain() && !$('addr').value.trim());
     $('calc').innerHTML = ok ? onCalc(a, f) : '';
   };
   const onCalc = (a, f) => (cfgKey === 'deposit'
     ? `<div><span>К оплате</span><b>${money(a)} $</b></div><div><span>Комиссия сервиса</span><b>${money(f)} $</b></div><div class="sum"><span>Придёт на баланс</span><b>${money(a - f)} $</b></div>`
     : `<div><span>Вы получите</span><b>${money(a)} $</b></div><div><span>Комиссия сервиса</span><b>${money(f)} $</b></div><div class="sum"><span>Спишется с баланса</span><b>${money(a + f)} $</b></div>`);
   $('amt').oninput = calc;
+  $('addr').oninput = calc;
   document.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => { $('amt').value = b.dataset.p; calc(); }; });
-  document.querySelectorAll('#provSeg button').forEach((b) => { b.onclick = () => { provider = b.dataset.v; document.querySelectorAll('#provSeg button').forEach((x) => x.classList.toggle('on', x === b)); }; });
+  document.querySelectorAll('#provSeg button').forEach((b) => { b.onclick = () => { provider = b.dataset.v; document.querySelectorAll('#provSeg button').forEach((x) => x.classList.toggle('on', x === b)); calc(); }; });
   $('back').onclick = () => showWallet();
+  calc();
   $('go').onclick = async () => {
     $('go').disabled = true;
     try {
-      await onSubmit(provider, toMicros($('amt').value));
+      await onSubmit(provider, toMicros($('amt').value), $('addr').value.trim());
     } catch (e) {
       document.querySelector('#screen .err').textContent = e.message;
       calc();
@@ -207,10 +217,10 @@ async function showWithdraw() {
   amountForm({
     title: 'Вывести', cfgKey: 'withdraw', presets: [5, 10, 25, 50], button: 'Вывести',
     hint: 'Выплата идёт на ваш аккаунт в выбранном кошельке. Заранее откройте его бота (@CryptoBot или @xRocket) и нажмите Start, иначе перевод не дойдёт. Крупные выводы и выводы новых аккаунтов проверяются вручную.',
-    onSubmit: async (provider, amount) => {
-      const w = await api('withdraw', { provider, amount: amount / 1e6 });
+    onSubmit: async (provider, amount, address) => {
+      const w = await api('withdraw', { provider, amount: amount / 1e6, address });
       await loadWallet();
-      const text = { done: 'Выплачено на ваш кошелёк', review: 'Заявка принята: крупные выводы проверяются владельцем', processing: w.note || 'Вывод в обработке', failed: 'Кошелёк отклонил перевод, деньги вернулись на баланс' }[w.status] || '';
+      const text = { done: 'Выплачено на ваш кошелёк', review: CHAIN_OUT.includes(provider) ? 'Заявка принята: администрация отправит перевод вручную' : 'Заявка принята: крупные выводы проверяются владельцем', processing: w.note || 'Вывод в обработке', failed: 'Кошелёк отклонил перевод, деньги вернулись на баланс' }[w.status] || '';
       showWallet(text);
     },
   });

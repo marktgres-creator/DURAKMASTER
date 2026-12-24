@@ -14,6 +14,8 @@ export const DEFAULTS = {
   // Комиссия сервиса (то, что остаётся нам) сверх того, что берёт сам кошелёк. Игрок видит её до оплаты.
   deposit: { min: 1 * MICRO, max: 1000 * MICRO, feePct: 2, feeFixed: 0 },
   withdraw: { min: 2 * MICRO, feePct: 1.5, feeFixed: 200_000, autoLimit: 50 * MICRO, dailyLimit: 500 * MICRO },
+  // Ончейн-вывод: администрация отправляет вручную, поэтому комиссия и минимум свои на каждую сеть (расход на газ).
+  chainOut: { ton: { min: 2 * MICRO, feeFixed: 300_000 }, trc20: { min: 10 * MICRO, feeFixed: 3 * MICRO }, erc20: { min: 20 * MICRO, feeFixed: 5 * MICRO } },
   providers: { cryptobot: { enabled: true }, xrocket: { enabled: true } },
   // Оценка собственных расходов кошельков, нужна только чтобы в аналитике считать чистую прибыль.
   providerCost: { cryptobot: { depositPct: 0, withdrawFixed: 0 }, xrocket: { depositPct: 0, withdrawFixed: 0 } },

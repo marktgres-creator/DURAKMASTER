@@ -9,6 +9,8 @@ import { cups } from './cup.js';
 import { season } from './season.js';
 import { ProviderError, secretNames } from './pay.js';
 const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20']; // включаются адресом в админке
+// Ончейн-вывод: сервер ничего не отправляет и ключей не хранит, заявку выполняет администрация вручную.
+const ADDRESS = { ton: /^[EU]Q[A-Za-z0-9_-]{46}$/, trc20: /^T[1-9A-HJ-NP-Za-km-z]{33}$/, erc20: /^0x[0-9a-fA-F]{40}$/ };
 import { secretsAdmin, SECRET_SCHEMA } from './secrets.js';
 
 import { Fail, fail } from './errors.js';
@@ -265,7 +267,7 @@ export class Bank {
   publicCfg(cfg = this.cfg()) {
     return {
       minStake: cfg.minStake, maxStake: cfg.maxStake, payouts: cfg.payouts, maintenance: !!cfg.maintenance,
-      deposit: cfg.deposit, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
+      deposit: cfg.deposit, chainOut: cfg.chainOut, withdraw: { min: cfg.withdraw.min, feePct: cfg.withdraw.feePct, feeFixed: cfg.withdraw.feeFixed },
       providers: { cryptobot: !!this.pay.cryptobot && cfg.providers.cryptobot.enabled, xrocket: !!this.pay.xrocket && cfg.providers.xrocket.enabled, ...Object.fromEntries(ONCHAIN.map((k) => [k, !!this.pay[k]])) },
       subscribe: cfg.subscribe, kill: cfg.kill, features: cfg.features, terms: TERMS_VERSION,
     };
@@ -728,14 +730,18 @@ export class Bank {
   }
 
   // ---- вывод ----
-  async withdraw({ user, provider, amount }) {
+  async withdraw({ user, provider, amount, address = '' }) {
     const cfg = this.cfg();
     const p = this.pay[provider];
-    if (!p || !cfg.providers[provider]?.enabled) fail('Этот способ вывода сейчас недоступен');
-    if (!Number.isInteger(amount) || amount < cfg.withdraw.min) fail(`Минимальный вывод ${fmt(cfg.withdraw.min)} $`);
+    const chain = Object.hasOwn(ADDRESS, provider);
+    if (!p || (!chain && !cfg.providers[provider]?.enabled)) fail('Этот способ вывода сейчас недоступен');
+    const min = chain ? cfg.chainOut[provider].min : cfg.withdraw.min;
+    if (!Number.isInteger(amount) || amount < min) fail(`Минимальный вывод ${fmt(min)} $`);
+    const to = chain ? String(address).trim() : '';
+    if (chain && !ADDRESS[provider].test(to)) fail('Неверный адрес кошелька для этой сети');
     this.touch(user);
-    const fee = calcFee(amount, cfg.withdraw);
-    if (!(await this.walletCovers(provider, amount))) {
+    const fee = calcFee(amount, chain ? { feePct: cfg.withdraw.feePct, feeFixed: cfg.chainOut[provider].feeFixed } : cfg.withdraw);
+    if (!chain && !(await this.walletCovers(provider, amount))) {
       this.tellOwner(`⚠️ Не хватает средств в кошельке ${provider} для вывода ${fmt(amount)} $ (${user.name}, ${user.id}). Пополните кошелёк.`);
       fail('Сейчас в кошельке сервиса недостаточно средств для этого вывода. Деньги остались на вашем балансе: попробуйте меньшую сумму, другой способ или позже', 'reserve');
     }
@@ -750,14 +756,14 @@ export class Bank {
       const day = this.one("SELECT COALESCE(SUM(amount), 0) AS s FROM withdrawals WHERE user = ? AND ts > ? AND status != 'failed' AND status != 'rejected'", user.id, Date.now() - DAY).s;
       if (day + amount > cfg.withdraw.dailyLimit) fail(`Суточный лимит вывода ${fmt(cfg.withdraw.dailyLimit)} $`, 'limit');
       const risk = this.withdrawRisk(u, amount);
-      const st = amount > cfg.withdraw.autoLimit || risk ? 'review' : 'processing'; // крупные и подозрительные выводы подтверждает владелец
+      const st = chain || amount > cfg.withdraw.autoLimit || risk ? 'review' : 'processing'; // крупные и подозрительные выводы подтверждает владелец
       this.run('UPDATE users SET balance = balance - ? WHERE id = ?', amount + fee, user.id);
-      this.run('INSERT INTO withdrawals (id, ts, user, provider, amount, fee, status, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, amount, fee, st, risk ? `проверка: ${risk}`.slice(0, 200) : '');
+      this.run('INSERT INTO withdrawals (id, ts, user, provider, amount, fee, status, note, address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, Date.now(), user.id, provider, amount, fee, st, risk ? `проверка: ${risk}`.slice(0, 200) : '', to);
       this.logTx(user.id, 'withdraw', -(amount + fee), id);
       return st;
     });
     if (status === 'processing') await this.payout(id);
-    else this.tellOwner(`💸 Вывод на проверке: ${fmt(amount)} $ от ${user.name} (${user.id}). Админка → Выводы`);
+    else this.tellOwner(`💸 Вывод на проверке: ${fmt(amount)} $ от ${user.name} (${user.id})${chain ? `\nОтправить вручную, ${provider.toUpperCase()}: ${to}` : ''}. Админка → Выводы`);
     const w = this.one('SELECT status, note FROM withdrawals WHERE id = ?', id);
     return { id, amount, fee, status: w.status, note: w.note };
   }
@@ -806,13 +812,27 @@ export class Bank {
     });
   }
 
-  async withdrawalAction({ id, action, reason = '', actor, code }) {
+  async withdrawalAction({ id, action, reason = '', txid = '', actor, code }) {
     const w = this.one('SELECT * FROM withdrawals WHERE id = ?', id);
     if (!w) fail('Вывод не найден');
     if (this.cfg().kill.on && ['approve', 'retry'].includes(action)) fail('Включена «пауза всего»: выплаты остановлены');
-    if (action === 'approve' && w.amount >= this.cfg().sec.confirmOver) await this.needCode(actor, 'a.withdrawal', code);
+    const chain = Object.hasOwn(ADDRESS, w.provider);
+    if (['approve', 'paid'].includes(action) && w.amount >= this.cfg().sec.confirmOver) await this.needCode(actor, 'a.withdrawal', code);
     this.audit(actor, `withdrawal.${action}`, w.user, { id, status: w.status, amount: w.amount }, null, reason);
-    if (action === 'approve') {
+    if (action === 'paid') { // разрешено и при «паузе всего»: деньги уже отправлены, это только запись
+      const hash = String(txid).trim().slice(0, 120);
+      if (!chain) fail('Отмечать вручную можно только ончейн-вывод');
+      if (!hash) fail('Укажите хеш транзакции');
+      this.tx(() => {
+        const cur = this.one("SELECT * FROM withdrawals WHERE id = ? AND status = 'review'", id);
+        if (!cur) fail('Вывод не ждёт подтверждения');
+        this.run("UPDATE withdrawals SET status = 'done', done = ?, note = ? WHERE id = ?", Date.now(), `tx: ${hash}`, id);
+        this.run('UPDATE users SET withdrawn = withdrawn + ? WHERE id = ?', cur.amount, cur.user);
+        this.income('withdraw_fee', cur.fee, id);
+      });
+      await sendMessage(this.env, w.user, `Вывод ${fmt(w.amount)} $ отправлен на ${w.address}\nТранзакция: ${hash}`);
+    } else if (action === 'approve') {
+      if (chain) fail('Ончейн-вывод отправляется вручную: отправьте и отметьте с хешем транзакции');
       if (w.status !== 'review') fail('Вывод не ждёт подтверждения');
       if (this.pay[w.provider] && !(await this.walletCovers(w.provider, w.amount))) fail('В кошельке не хватает USDT: сначала пополните его');
       this.run("UPDATE withdrawals SET status = 'processing' WHERE id = ?", id);
