@@ -55,7 +55,9 @@ function paintShop() {
     $('toEmoSet').onclick = () => showEmoSet();
   } else {
     const items = shopFilter(d.items.filter((i) => i.kind === shopTab));
-    box.innerHTML = `${shopFilterHTML()}<div class="shopgrid">${items.map((it) => {
+    const hero = { bg: ['🌌', 'Фоны'], felt: ['🟢', 'Столы'], frame: ['👑', 'Рамки'], back: ['🂠', 'Рубашки'], face: ['🃏', 'Карты'] }[shopTab];
+    const all = d.items.filter((i) => i.kind === shopTab);
+    box.innerHTML = `${hero ? `<div class="shophero"><i>${hero[0]}</i><span><b>${hero[1]}</b><small>Открыто ${all.filter((i) => i.owned).length} из ${all.length} · ✨ анимированные</small></span></div>` : ''}${shopFilterHTML()}<div class="shopgrid">${items.map((it) => {
       const on = d.equip[it.kind] === it.id;
       let act;
       if (on) act = '<button class="mini" disabled>Надето</button>';
