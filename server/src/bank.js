@@ -734,7 +734,7 @@ export class Bank {
     const cfg = this.cfg();
     const p = this.pay[provider];
     const chain = Object.hasOwn(ADDRESS, provider);
-    if (!p || (!chain && !cfg.providers[provider]?.enabled)) fail('Этот способ вывода сейчас недоступен');
+    if (!chain && (!p || !cfg.providers[provider]?.enabled)) fail('Этот способ вывода сейчас недоступен');
     const min = chain ? cfg.chainOut[provider].min : cfg.withdraw.min;
     if (!Number.isInteger(amount) || amount < min) fail(`Минимальный вывод ${fmt(min)} $`);
     const to = chain ? String(address).trim() : '';

@@ -1,6 +1,7 @@
 // Ключи, которые владелец меняет из админки. Значение из админки перекрывает секрет Cloudflare.
 // Лежат в отдельной таблице банка: не уходят в браузер, в резервную копию и в журнал.
 import { fail } from './errors.js';
+import { WALLETS } from './extwallets.js';
 import { makeProviders, findToken } from './pay.js';
 import { tgCall } from './tg.js';
 import { webhookSecret } from './bot.js';
@@ -20,9 +21,18 @@ export const SECRET_FIELDS = {
 
 // IGNORE_STORED_SECRETS=1 в панели Cloudflare — аварийный выход, если сохранённый ключ перестал работать.
 export function overlay(base, stored) {
-  if (base.IGNORE_STORED_SECRETS === '1') return base;
+  const env = withAddresses(base);
+  if (base.IGNORE_STORED_SECRETS === '1') return env;
   const known = Object.entries(stored || {}).filter(([k, v]) => SECRET_FIELDS[k] && v);
-  return known.length ? { ...base, ...Object.fromEntries(known) } : base;
+  return known.length ? { ...env, ...Object.fromEntries(known) } : env;
+}
+
+// Адреса приёма депозитов по умолчанию — кошельки проекта. Значение из Cloudflare или админки их перекрывает.
+const ADDRESS_KEY = { TON: 'TON_WALLET', TRC20: 'TRON_WALLET', ERC20: 'ETH_WALLET' };
+export const DEFAULT_ADDRESSES = Object.fromEntries(WALLETS.map((w) => [ADDRESS_KEY[w.net], w.address]));
+function withAddresses(base) {
+  const missing = Object.entries(DEFAULT_ADDRESSES).filter(([k]) => !base[k]);
+  return missing.length ? { ...base, ...Object.fromEntries(missing) } : base;
 }
 
 // Для Worker и комнат: спрашиваем у банка не чаще раза в 10 секунд.
@@ -31,7 +41,7 @@ export async function liveEnv(base) {
   if (!base.BANK) return base;
   const hit = cache.get(base);
   if (hit && Date.now() - hit.at < 10_000) return hit.env;
-  let env = hit?.env || base;
+  let env = hit?.env || overlay(base, null);
   try {
     // путь /secrets доступен только изнутри: внешние запросы в банк идут через Worker, а он такой путь не вызывает
     const res = await base.BANK.get(base.BANK.idFromName('main')).fetch('https://bank/secrets');
@@ -66,7 +76,7 @@ export const secretsAdmin = {
       ignored: this.baseEnv.IGNORE_STORED_SECRETS === '1',
       items: Object.entries(SECRET_FIELDS).map(([name, f]) => {
         const value = this.env[name] || '';
-        return { name, title: f.title, set: !!value, source: stored[name] ? 'admin' : value ? 'cloudflare' : '', hint: !value ? '' : f.open ? value : `…${value.slice(-4)}` };
+        return { name, title: f.title, set: !!value, source: stored[name] ? 'admin' : this.baseEnv[name] ? 'cloudflare' : value ? 'default' : '', hint: !value ? '' : f.open ? value : `…${value.slice(-4)}` };
       }),
     };
   },
@@ -79,13 +89,13 @@ export const secretsAdmin = {
     const v = String(value).trim();
     if (v && !f.re.test(v)) fail(`${f.title}: неверный формат`);
     if (!v && !this.storedSecrets()[name]) fail('Из админки это значение не задавалось');
-    const next = v || this.baseEnv[name] || '';
+    const next = v || this.baseEnv[name] || DEFAULT_ADDRESSES[name] || '';
 
     for (const w of [].concat(f.wallet || [])) { // чужие незавершённые операции нельзя переносить в другое приложение: выплата могла бы уйти дважды
       if (this.one("SELECT 1 AS x FROM withdrawals WHERE provider = ? AND status = 'processing'", w)) fail('Есть выводы в обработке через этот кошелёк: сначала завершите их');
       const since = Date.now() - 3_600_000;
-      if (this.one("SELECT 1 AS x FROM deposits WHERE provider = ? AND status = 'pending' AND ts > ?", f.wallet, since)
-        || this.one("SELECT 1 AS x FROM topups WHERE provider = ? AND status = 'pending' AND ts > ?", f.wallet, since)) {
+      if (this.one("SELECT 1 AS x FROM deposits WHERE provider = ? AND status = 'pending' AND ts > ?", w, since)
+        || this.one("SELECT 1 AS x FROM topups WHERE provider = ? AND status = 'pending' AND ts > ?", w, since)) {
         fail('Есть неоплаченные счета моложе часа: выключите кошелёк в «Настройках» и подождите, пока они истекут');
       }
     }

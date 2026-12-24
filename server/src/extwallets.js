@@ -1,6 +1,6 @@
 // Внешние кошельки проекта с USDT: только показываем баланс. В кассу, доход и остальную статистику не входят.
 const TITLE = 'Torezz';
-const WALLETS = [
+export const WALLETS = [
   { net: 'TON', address: 'UQAb06CMoh-1KGwlq4YIK018MdlOG3nrunXwrWRWiL1iH2lN' },
   { net: 'TRC20', address: 'TM9aQm6SAsW9WNxuPYYFCjoGhkd5zQrFtM' },
   { net: 'ERC20', address: '0xD6748e4aB68C50E20d6916A973784F28C0331132' },

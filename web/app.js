@@ -540,7 +540,7 @@ let adminLoading = null;
 function openAdmin() {
   adminLoading ||= new Promise((ok, fail) => {
     const script = document.createElement('script');
-    script.src = 'admin.js?v=18';
+    script.src = 'admin.js?v=19';
     script.onload = ok;
     script.onerror = () => { adminLoading = null; script.remove(); fail(); };
     document.body.append(script);

@@ -816,7 +816,7 @@ SCREENS.set = async () => {
 // ---------- ключи и бот ----------
 SCREENS.keys = async () => {
   const { items, ignored } = await adminApi('secrets');
-  const from = { admin: 'задано в админке', cloudflare: 'из Cloudflare', '': 'не задано' };
+  const from = { admin: 'задано в админке', cloudflare: 'из Cloudflare', default: 'кошелёк проекта (по умолчанию)', '': 'не задано' };
   body(`<div class="panel"><p class="note">Значение проверяется перед сохранением, для изменения нужен код из бота. Сохранённые ключи целиком не показываются. Изменения расходятся по серверу примерно за 10 секунд.</p>
     <p class="note">Перед сменой бота откройте нового и нажмите Start. После смены заходите в игру только через него; игрокам тоже нужно нажать Start, а в каналах добавить его администратором.</p>${ignored ? '<div class="err">Включён IGNORE_STORED_SECRETS: значения из админки сейчас не действуют.</div>' : ''}</div>
     ${items.map((i) => `<div class="panel"><h3>${esc(i.title)}</h3><p class="note">${from[i.source]}${i.hint ? ` · ${esc(i.hint)}` : ''}</p>

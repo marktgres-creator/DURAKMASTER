@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { Bank } from '../server/src/bank.js';
 import { MICRO } from '../server/src/money.js';
+import { DEFAULT_ADDRESSES, SECRET_FIELDS } from '../server/src/secrets.js';
 
 function makeBank() {
   const db = new DatabaseSync(':memory:');
@@ -45,4 +46,17 @@ test('ончейн-вывод: отказ возвращает деньги, н�
   const w = await ask(bank);
   await bank.withdrawalAction({ id: w.id, action: 'reject', actor });
   assert.equal(balance(bank).balance, 50 * MICRO);
+});
+
+test('депозиты по умолчанию идут на кошельки проекта; ручной вывод в ERC20 работает без ключа Etherscan, автовывод остаётся', async () => {
+  const bank = makeBank();
+  assert.equal(bank.env.TON_WALLET, DEFAULT_ADDRESSES.TON_WALLET);
+  assert.equal(bank.env.ETH_WALLET, DEFAULT_ADDRESSES.ETH_WALLET);
+  assert.ok(bank.pay.ton && bank.pay.toncoin && bank.pay.trc20);
+  assert.equal(bank.pay.erc20, null);
+  for (const [name, value] of Object.entries(DEFAULT_ADDRESSES)) assert.match(value, SECRET_FIELDS[name].re);
+  const auto = await ask(bank, { provider: 'cryptobot', amount: 5 * MICRO });
+  assert.equal(auto.status, 'done');
+  const w = await ask(bank, { provider: 'erc20', address: `0x${'1'.repeat(40)}` });
+  assert.equal(w.status, 'review');
 });

@@ -7,6 +7,7 @@ const PROVIDER_NAMES = { cryptobot: 'CryptoBot', xrocket: 'xRocket', ton: 'USDT 
 const ONCHAIN = ['ton', 'toncoin', 'trc20', 'erc20'];
 const CHAIN_OUT = ['ton', 'trc20', 'erc20']; // ончейн-вывод, выплачивает администрация
 const offered = (k, mode) => !ONCHAIN.includes(k) || mode === 'deposit' || CHAIN_OUT.includes(k);
+const avail = (k, mode) => (mode === 'withdraw' && CHAIN_OUT.includes(k)) || !!wallet.cfg.providers[k]; // ручной вывод доступен всегда
 let wallet = null; // последний ответ /api/me
 
 async function api(path, body) {
@@ -118,8 +119,8 @@ async function showWallet(notice = '') {
 
 // Все способы показываем всегда: недоступный (не подключён или выключен владельцем) виден, но неактивен.
 function providerSeg(selected) {
-  const on = Object.entries(wallet.cfg.providers).filter(([k, v]) => v && offered(k, window.payMode)).map(([k]) => k);
-  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => offered(k, window.payMode)).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${wallet.cfg.providers[k] ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${wallet.cfg.providers[k] ? '' : ' · недоступен'}</button>`).join('')}</div>`;
+  const on = Object.keys(PROVIDER_NAMES).filter((k) => offered(k, window.payMode) && avail(k, window.payMode));
+  return `<div class="seg" id="provSeg">${Object.keys(PROVIDER_NAMES).filter((k) => offered(k, window.payMode)).map((k) => `<button data-v="${k}" class="${(selected || on[0]) === k ? 'on' : ''}" ${avail(k, window.payMode) ? '' : 'disabled'}>${PROVIDER_NAMES[k]}${avail(k, window.payMode) ? '' : ' · недоступен'}</button>`).join('')}</div>`;
 }
 
 function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = 'min' }) {
@@ -127,7 +128,7 @@ function amountForm({ title, cfgKey, presets, hint, button, onSubmit, minKey = '
   const isChain = () => cfgKey === 'withdraw' && CHAIN_OUT.includes(provider);
   const rules = () => (isChain() ? { ...base, ...wallet.cfg.chainOut[provider] } : base);
   window.payMode = cfgKey;
-  let provider = Object.entries(wallet.cfg.providers).find(([k, v]) => v && offered(k, cfgKey))?.[0];
+  let provider = Object.keys(PROVIDER_NAMES).find((k) => offered(k, cfgKey) && avail(k, cfgKey));
   setScreen(`<div class="head"><h2>${title}</h2></div><div class="panel"><h3>Способ</h3>${providerSeg(provider)}
     <h3>Сумма, $</h3><input class="field" id="amt" inputmode="decimal" autocomplete="off" placeholder="от ${money(base[minKey])}">
     <div id="addrBox" hidden><h3>Адрес вашего кошелька</h3><input class="field" id="addr" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Адрес в выбранной сети"><p class="note">Выплату отправляет администрация вручную. Проверьте адрес и сеть: ошибочный перевод вернуть нельзя.</p></div>
