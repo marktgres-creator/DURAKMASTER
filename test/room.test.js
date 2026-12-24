@@ -765,3 +765,16 @@ test('своя ставка: допустимая создаёт именно п
     assert.deepEqual(h.money(1), { balance: $$(1000), held: 0 });
   }
 });
+
+test('действие игрока попадает в состояние стола — для облачка «Беру»', async () => {
+  const h = harness();
+  const a = await h.join(1, { seats: 2 });
+  const b = await h.join(2);
+  const game = () => stored(h).game;
+  const [att, def] = game().attacker === 0 ? [a, b] : [b, a];
+  await h.say(att, { type: 'attack', card: game().hands[game().attacker][0] });
+  assert.equal(h.last(a, 'state').did, undefined);
+  const defender = game().defender;
+  await h.say(def, { type: 'take' });
+  assert.deepEqual(h.last(a, 'state').did, { seat: defender, what: 'take', n: 1 });
+});

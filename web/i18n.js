@@ -20,6 +20,11 @@ function setLang(l) {
 }
 
 const RU_EN = {
+  'Бери': 'Take them', 'Перевожу': 'Transferring', 'Отбился': 'Beaten off',
+  'Графика': 'Graphics', 'Анимации': 'Animations', 'Выключите, если игра тормозит или быстро садится батарея.': 'Turn off if the game lags or drains the battery.',
+  'Проверяем связь…': 'Checking connection…', 'Не удалось проверить связь. Во время игры могут возникнуть проблемы. Всё равно играть?': 'Could not check the connection. You may have problems during the game. Play anyway?',
+  '↻ Обновить': '↻ Refresh', 'Обновляем…': 'Refreshing…', 'Не удалось загрузить админку': 'Could not load the admin panel',
+  'Durak Master · настройки звука и графики хранятся на этом устройстве': 'Durak Master · sound and graphics settings are stored on this device',
   // ---- меню, навигация ----
   'Играть': 'Play', 'Топ': 'Top', 'Магазин': 'Shop', 'Чат': 'Chat', 'Профиль': 'Profile', 'Назад': 'Back', 'В меню': 'Menu', 'Админка': 'Admin',
   'Быстрая игра': 'Quick game', 'Подберём стол за секунды': 'We will find a table in seconds', 'Найти стол': 'Find a table', 'Найти игру': 'Find a game', 'Открытые столы': 'Open tables',
@@ -217,6 +222,8 @@ function trText(raw) {
   const pre = raw.match(/^\s*/)[0];
   const post = raw.match(/\s*$/)[0];
   if (RU_EN[text]) return pre + RU_EN[text] + post;
+  const ping = text.match(/^Пинг (\d+) мс/);
+  if (ping) return `Ping ${ping[1]} ms — the connection is slow. You may have problems during the game. Play anyway?`;
   for (const [rx, to] of RU_EN_RX) if (rx.test(text)) return pre + text.replace(rx, to) + post;
   if (!DICT_RX) {
     const keys = Object.keys(RU_EN).filter((k) => k.length >= 1 && /[А-Яа-яЁё]/.test(k)).sort((a, b) => b.length - a.length);

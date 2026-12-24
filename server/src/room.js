@@ -349,11 +349,20 @@ export class Room {
       try {
         room.game = apply(g, seat, m, true);
         this.logMove(room, seat, m);
+        this.noteAction(room, seat, m.type, g);
         return true;
       } catch { /* следующий вариант */ }
     }
     room.game = forfeit(g, seat);
     return true;
+  }
+
+  // Что только что сделал игрок — для облачка у аватарки. Едет внутри состояния стола (отдельным типом сообщения
+  // старые клиенты его не поняли бы), номер n растёт, чтобы одно действие не показывалось дважды.
+  noteAction(room, seat, type, before) {
+    const what = type === 'take' ? 'take' : type === 'transfer' ? 'transfer' : type === 'done' ? (before.taking ? 'give' : 'done')
+      : type === 'defend' && !room.game.table.length ? 'beaten' : null;
+    if (what) room.did = { seat, what, n: (room.did?.n || 0) + 1 };
   }
 
   // Журнал ходов для повтора партии. line — сколько ходов в текущей «ветке» (откат хода её укорачивает).
@@ -720,8 +729,10 @@ export class Room {
         if (!['attack', 'defend', 'transfer', 'take', 'done', 'catch'].includes(msg.type)) throw new Error('Неизвестное действие');
         const next = apply(room.game, seat, msg);
         if (['attack', 'defend', 'transfer'].includes(msg.type)) room.snaps = [...room.snaps, { seat, game: room.game, line: room.line || 0 }].slice(-SNAPS_KEEP);
+        const before = room.game;
         room.game = next;
         this.logMove(room, seat, msg);
+        this.noteAction(room, seat, msg.type, before);
         if (msg.type === 'catch') {
           const c = next.lastCatch;
           const nm = (i) => room.players[i]?.name || '';
@@ -918,6 +929,7 @@ export class Room {
       const payload = room.game
         ? {
             type: 'state', ...viewFor(room.game, seat), players: people,
+            ...(room.did ? { did: room.did } : {}),
             timeLeft: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0, turnMs: TURN_MS, round: room.round,
             ...(over && room.result ? { money: room.result } : {}),
             perks: this.perksView(room, user.id),

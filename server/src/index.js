@@ -8,6 +8,7 @@ import { ROLES, OP_ROLE } from './backoffice.js';
 import { verifyInitData } from './auth.js';
 import { MICRO } from './money.js';
 import { liveEnv } from './secrets.js';
+import { extBalances } from './extwallets.js';
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, x-init-data' };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -160,6 +161,10 @@ async function api(request, env, url) {
     const ch = normChannel(body.input);
     if (!ch) return json({ error: 'Укажите канал как @username, ссылку t.me/… или id вида -100…' }, 400);
     return json({ channel: { ...ch, ...(await probeChannel(env, ch.chat)) } });
+  }
+  if (name === 'extwallets') {
+    if (!allowed(staff, 'money')) return deny();
+    return json(await extBalances(env));
   }
   if (name === 'tables') {
     if (!allowed(staff, ['tables', 'moderation'])) return deny();

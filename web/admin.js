@@ -173,8 +173,24 @@ SCREENS.sum = async () => {
       ${tile('Выведено', `${aUsd(s.withdrawals.sum)} $`, `${s.withdrawals.count} шт`)}${tile('Ждут решения', s.withdrawals.review, `${aUsd(s.withdrawals.reviewSum)} $ · в обработке ${s.withdrawals.processing}`, s.withdrawals.review ? 'warn' : '')}</div>
     <div class="panel" data-chart="turnover" data-range="month" data-title="Оборот ставок"></div><div class="panel" data-chart="revenue" data-range="month" data-color="#34c759" data-title="Доход"></div><div class="panel" data-chart="deposits" data-range="month" data-color="#ffd84a" data-title="Пополнения"></div>
     <div class="panel"><h3>Топ по обороту</h3>${s.top.map((u) => `<div class="li"><div>${userLink(u.id, u.name)}<span>${u.games} партий · побед ${u.wins} · пополнил ${aUsd(u.deposited)}</span></div><em>${aUsd(u.turnover)} $</em></div>`).join('') || '<div class="muted pad">Пока нет партий</div>'}</div>
+    ${can('money') ? '<div class="panel"><div class="ph3"><h3>Внешние кошельки</h3><button class="mini" id="extRefresh">Обновить</button></div><div id="extw" class="muted pad">Загрузка…</div></div>' : ''}
     <div class="panel"><h3>Журнал обращений к кошелькам</h3><div id="plog" class="muted pad">Загрузка…</div></div>`);
   bindUsers('sum');
+  const paintExt = async () => {
+    const box = $('extw');
+    if (!box) return;
+    box.textContent = 'Загрузка…';
+    try {
+      const r = await adminApi('extwallets');
+      const sum = r.items.reduce((a, w) => a + (w.balance || 0), 0);
+      const partial = r.items.some((w) => w.balance === null);
+      box.className = '';
+      box.innerHTML = `${r.items.map((w) => `<div class="li"><div><b>${esc(r.title)} · USDT ${w.net}</b><span class="addr">${esc(w.address)}</span>${w.error ? `<span class="err">${esc(w.error)}</span>` : ''}</div><em>${w.balance === null ? '—' : `${aUsd(w.balance)} $`}</em></div>`).join('')}
+        <div class="kv"><span>Всего на кошельках</span><b>${aUsd(sum)} $${partial ? ' (не все сети ответили)' : ''}</b></div><p class="note">Только показ балансов: в статистику и кассу эти деньги не входят.</p>`;
+    } catch (e) { box.textContent = e.message; }
+  };
+  if ($('extRefresh')) $('extRefresh').onclick = paintExt;
+  paintExt();
   mountCharts();
   on('[data-probe]', async (d) => { await adminApi('probe', { provider: d.probe }); showAdmin('sum'); });
   adminApi('plog').then(({ log }) => {

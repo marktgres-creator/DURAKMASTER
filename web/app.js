@@ -109,6 +109,8 @@ function connect() {
     mountChat($('chatSheet').querySelector('.mount'));
     syncOrder();
     render();
+    // prev пуст после переподключения — старое действие заново не показываем
+    if (state.did && prev && !prev.lobby && state.did.n !== prev.did?.n) showAction(state.did);
   };
 }
 
@@ -278,6 +280,11 @@ function anchorFor(seat, width, height) {
   return { left, top: sp.me ? sp.top - height - 4 : sp.top + 70 };
 }
 
+function expire(el, ms) {
+  if (document.body.classList.contains('noanim')) setTimeout(() => el.remove(), ms);
+  else el.addEventListener('animationend', () => el.remove());
+}
+
 function showReaction(seat, id) {
   const html = emoHTML(id);
   if (!html) return;
@@ -291,7 +298,7 @@ function showReaction(seat, id) {
   const jitter = () => (Math.random() - 0.5) * 30;
   el.dataset.seat = seat;
   el.style.cssText = `left:${a.left + jitter()}px;top:${a.top + jitter() / 2}px`;
-  el.addEventListener('animationend', () => el.remove());
+  expire(el, 2500);
   const old = $('avatars').querySelectorAll(`.react[data-seat="${seat}"]`);
   if (old.length >= 6) old[0].remove();
   $('avatars').append(el);
@@ -306,7 +313,16 @@ function showBubble(seat, text) {
   const a = anchorFor(seat, el.offsetWidth, el.offsetHeight);
   if (!a) return void el.remove();
   el.style.cssText = `left:${a.left}px;top:${a.top}px`;
-  el.addEventListener('animationend', () => el.remove());
+  el.dataset.seat = seat;
+  $('avatars').querySelectorAll(`.say-bubble[data-seat="${seat}"]`).forEach((old) => { if (old !== el) old.remove(); });
+  expire(el, 3800);
+  return el;
+}
+
+// Облачко с действием игрока: «Беру», «Бито» и т.п.
+const ACTION_TEXT = { take: 'Беру', done: 'Бито', give: 'Бери', transfer: 'Перевожу', beaten: 'Отбился' };
+function showAction({ seat, what }) {
+  if (ACTION_TEXT[what]) showBubble(seat, tr(ACTION_TEXT[what]))?.classList.add('act');
 }
 
 
@@ -470,7 +486,7 @@ function showMenu() {
   $('allTables').onclick = showFind;
   $('toMe').onclick = showProfile;
   $('bal').onclick = () => showWallet();
-  $('adm').onclick = () => showAdmin();
+  $('adm').onclick = () => openAdmin();
   $('coinsChip').onclick = () => showCoins(showMenu);
   $('qCups').onclick = () => showCups(showMenu);
   $('qFriends').onclick = () => showFriends(showMenu);
@@ -519,6 +535,19 @@ async function quickGame() {
   create({ seats: 2, deckSize: 36, transfer: false, public: true, stake: 0 });
 }
 
+// Код админки скачивается только тогда, когда сотрудник её открывает.
+let adminLoading = null;
+function openAdmin() {
+  adminLoading ||= new Promise((ok, fail) => {
+    const script = document.createElement('script');
+    script.src = 'admin.js?v=17';
+    script.onload = ok;
+    script.onerror = () => { adminLoading = null; script.remove(); fail(); };
+    document.body.append(script);
+  });
+  adminLoading.then(() => showAdmin(), () => alert('Не удалось загрузить админку'));
+}
+
 // Профиль: статистика, достижения и пин, кошелёк, настройки, поддержка, канал, админка.
 async function showProfile() {
   const name = myName();
@@ -556,7 +585,7 @@ async function showProfile() {
     $('pRef').onclick = () => showRef();
     $('pGames').onclick = () => showReplays();
     if ($('pChan')) $('pChan').onclick = () => tg.openTelegramLink(ch.url);
-    if ($('pAdm')) $('pAdm').onclick = () => showAdmin();
+    if ($('pAdm')) $('pAdm').onclick = () => openAdmin();
   };
   draw();
   if (await loadWallet()) { if (screenEl.dataset.tab === 'me') draw(); } else document.querySelector('#screen .err').textContent = 'Статистика пока недоступна';
@@ -616,14 +645,63 @@ function showProfileCard(p) {
   wrap.onclick = (e) => { if (e.target === wrap || e.target.closest('.x')) wrap.remove(); };
 }
 
-function create(opts) {
+// Перед столом замеряем пинг; при плохой связи переспрашиваем.
+const PING_LIMIT = 200;
+let pinging = false;
+async function measurePing() {
+  const url = `${window.CONFIG.SERVER_URL.replace(/\/$/, '')}/match/list`;
+  const once = async () => {
+    const from = performance.now();
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout?.(3000) });
+    await res.arrayBuffer();
+    return performance.now() - from;
+  };
+  try {
+    await once(); // первый запрос открывает соединение, в замер не идёт
+    const times = [await once(), await once(), await once()].sort((a, b) => a - b);
+    return Math.round(times[1]);
+  } catch {
+    return null;
+  }
+}
+
+async function pingOk() {
+  if (!window.CONFIG.SERVER_URL) return true;
+  if (pinging) return false; // двойное нажатие
+  pinging = true;
+  const veil = document.createElement('div');
+  veil.className = 'pinging';
+  veil.textContent = 'Проверяем связь…';
+  document.body.append(veil);
+  try {
+    const ms = await measurePing();
+    veil.remove();
+    if (ms !== null && ms <= PING_LIMIT) return true;
+    const text = ms === null ? 'Не удалось проверить связь. Во время игры могут возникнуть проблемы. Всё равно играть?'
+      : `Пинг ${ms} мс — связь медленная. Во время игры могут возникнуть проблемы. Всё равно играть?`;
+    return await new Promise((done) => {
+      try {
+        tg.showConfirm(text, (ok) => done(!!ok));
+      } catch {
+        done(confirm(text));
+      }
+    });
+  } finally {
+    veil.remove();
+    pinging = false;
+  }
+}
+
+async function create(opts) {
+  if (!(await pingOk())) return void (window.pendingInvite = null);
   roomId = crypto.randomUUID().replaceAll('-', '').slice(0, 12);
   createOpts = opts;
   showMessage('Создаём лобби…');
   connect();
 }
 
-function join(id) {
+async function join(id) {
+  if (!(await pingOk())) return void (screenEl.dataset.view === 'find' && showFind());
   roomId = id;
   createOpts = null;
   showMessage('Подключаемся…');
@@ -793,7 +871,7 @@ async function showFind() {
   loadWallet();
   setScreen(`<div class="head"><h2>Найти игру</h2></div>
     <div class="tabs flt">${[['free', 'Бесплатные'], ['paid', 'На деньги'], ['all', 'Все']].map(([k, t]) => `<button data-f="${k}" class="${k === findFilter ? 'on' : ''}">${t}</button>`).join('')}</div>
-    <div class="panel"><h3>Открытые столы</h3><div id="tables"><div class="muted pad">Ищем столы…</div></div></div>
+    <div class="panel"><div class="ph3"><h3>Открытые столы</h3><button class="mini" id="refresh">↻ Обновить</button></div><div id="tables"><div class="muted pad">Ищем столы…</div></div></div>
     <button class="big" id="quick">Быстрая игра</button><button class="big ghost" id="create">Создать свой стол</button><button class="big ghost" id="back">Назад</button><div class="err"></div>`);
   screenEl.dataset.view = 'find';
   $('back').onclick = () => { clearInterval(findTimer); showMenu(); };
@@ -813,6 +891,14 @@ async function showFind() {
     if (!box || screenEl.dataset.view !== 'find') return;
     box.innerHTML = html;
     box.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => { clearInterval(findTimer); joinTable(b.dataset.join, Number(b.dataset.stake)); }; });
+  };
+  $('refresh').onclick = async () => {
+    const btn = $('refresh');
+    btn.disabled = true;
+    btn.textContent = 'Обновляем…';
+    await Promise.all([load(), new Promise((ok) => setTimeout(ok, 400))]); // чтобы нажатие было заметно
+    btn.disabled = false;
+    btn.textContent = '↻ Обновить';
   };
   load();
   findTimer = setInterval(load, 4000);
@@ -1334,5 +1420,9 @@ tg.onEvent?.('deactivated', () => setAway(true));
 tg.onEvent?.('activated', () => setAway(false));
 if (roomId) {
   showMessage('Подключение…');
-  connect();
+  pingOk().then((ok) => {
+    if (ok) return connect();
+    roomId = null;
+    showMenu();
+  });
 } else showMenu();

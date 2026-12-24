@@ -195,18 +195,30 @@ async function showTop(kind = topKind, period = topPeriod) {
 }
 
 // ---------- настройки ----------
+const ANIM_KEY = 'dm_anim_v1';
+let animOn = true;
+try { animOn = localStorage.getItem(ANIM_KEY) !== 'off'; } catch { /* без сохранения */ }
+document.body.classList.toggle('noanim', !animOn);
+function setAnim(on) {
+  animOn = on;
+  document.body.classList.toggle('noanim', !on);
+  try { localStorage.setItem(ANIM_KEY, on ? 'on' : 'off'); } catch { /* пусть так */ }
+}
+
 function showPrefs() {
   const p = sound.prefs;
   setScreen(`<div class="ahead"><button class="aback" id="sBack">‹</button><h2>Настройки</h2><span></span></div>
     <div class="panel"><h3>Звук</h3><label class="sw"><input type="checkbox" id="pSfx" ${p.sfx ? 'checked' : ''}><span>Звуки игры</span></label><input type="range" class="range" id="pVol" min="0" max="1" step="0.05" value="${p.vol}">
       <label class="sw"><input type="checkbox" id="pMus" ${p.music ? 'checked' : ''}><span>Фоновая музыка</span></label><input type="range" class="range" id="pMVol" min="0" max="1" step="0.05" value="${p.musicVol}">
       <label class="sw"><input type="checkbox" id="pVib" ${p.vibro ? 'checked' : ''}><span>Вибрация</span></label><button class="mini" id="pTest">Проверить звук</button></div>
+    <div class="panel"><h3>Графика</h3><label class="sw"><input type="checkbox" id="pAnim" ${animOn ? 'checked' : ''}><span>Анимации</span></label><p class="note">Выключите, если игра тормозит или быстро садится батарея.</p></div>
     <div class="panel"><h3>Язык · Language</h3><div class="seg" id="pLang"><button data-v="ru" class="${LANG === 'ru' ? 'on' : ''}">Русский</button><button data-v="en" class="${LANG === 'en' ? 'on' : ''}">English</button></div></div>
     <div class="panel"><h3>Приватность</h3><label class="sw"><input type="checkbox" id="pHide" ${wallet?.topHide ? 'checked' : ''}><span>Скрывать меня из топа игроков</span></label></div>
     <div class="panel menu"><h3>Документы</h3>${LEGAL.map(([k, t]) => `<button class="row" data-doc="${k}"><span>${t}</span>${ICON.chevron}</button>`).join('')}</div>
     <div class="panel menu" ${wallet?.cfg?.features?.bots === false ? 'hidden' : ''}><button class="row" id="pTrain"><span>Тренировка с ботом<em>без денег и статистики</em></span>${ICON.chevron}</button></div>
-    <p class="note center">Durak Master · настройки звука хранятся на этом устройстве</p>`);
+    <p class="note center">Durak Master · настройки звука и графики хранятся на этом устройстве</p>`);
   $('pTrain').onclick = () => showTraining();
+  $('pAnim').onchange = () => setAnim($('pAnim').checked);
   screenEl.querySelectorAll('#pLang button').forEach((b) => { b.onclick = () => { setLang(b.dataset.v); showPrefs(); }; });
   $('sBack').onclick = () => showProfile();
   $('pSfx').onchange = () => sound.set({ sfx: $('pSfx').checked });
