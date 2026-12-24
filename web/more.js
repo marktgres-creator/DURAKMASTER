@@ -319,8 +319,16 @@ async function showTicket(id, from) {
     $('thBody').innerHTML = `<div class="panel"><div class="tmsgs">${d.messages.map((m) => `<div class="tmsg ${m.admin ? '' : 'mine'}"><span>${m.admin ? '🛡 Поддержка · ' : ''}${when(m.ts)}</span>${m.text ? `<p>${esc(m.text)}</p>` : m.kind ? '<p>📎 файл</p>' : ''}</div>`).join('')}</div></div>
       ${d.ticket.status === 'closed' ? '<p class="note center">Обращение закрыто. Напишите ниже, чтобы открыть его снова.</p>' : ''}
       <div class="panel"><textarea class="field area" id="thText" maxlength="2000" placeholder="Ваше сообщение…"></textarea><button class="big" id="thSend">Отправить</button><div class="err" id="thErr"></div></div>`;
+    const key = `ticket:${id}`;
+    keepDraft($('thText'), key);
     $('thSend').onclick = async () => {
-      try { await api('ticket/send', { id, text: $('thText').value }); sound.play('chat'); load(); } catch (e) { $('thErr').textContent = e.message; }
+      const text = $('thText').value;
+      try {
+        await api('ticket/send', { id, text });
+        sound.play('chat');
+        if (drafts[key] === text) clearDraft($('thText'), key); // пока шла отправка, могли набрать новое
+        load();
+      } catch (e) { $('thErr').textContent = e.message; }
     };
   };
   load();

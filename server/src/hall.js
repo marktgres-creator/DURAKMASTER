@@ -95,13 +95,17 @@ export class Hall {
   }
 
   async handle(ws, raw) {
+    let unsent;
     try {
       if (typeof raw !== 'string' || raw.length > 4096) throw new Error('Неверное сообщение');
       const msg = JSON.parse(raw);
       if (msg.type === 'hello') return await this.hello(ws, msg);
       const user = ws.deserializeAttachment();
       if (!user) throw new Error('Нет авторизации');
-      if (msg.type === 'say') return await this.say(ws, user, msg.text);
+      if (msg.type === 'say') {
+        unsent = typeof msg.text === 'string' ? msg.text : undefined;
+        return await this.say(ws, user, msg.text);
+      }
       if (msg.type === 'report') return await this.report(ws, user, msg);
       if (!this.isAdmin(user)) throw new Error('Нет доступа');
       if (msg.type === 'del') return await this.remove(msg.id);
@@ -109,7 +113,7 @@ export class Hall {
       if (msg.type === 'clear') return await this.clear();
       throw new Error('Неизвестная команда');
     } catch (e) {
-      this.send(ws, { type: 'error', message: e.message, ...(e.channels ? { needSub: e.channels } : {}) });
+      this.send(ws, { type: 'error', message: e.message, ...(unsent ? { unsent } : {}), ...(e.channels ? { needSub: e.channels } : {}) });
     }
   }
 

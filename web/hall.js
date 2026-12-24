@@ -1,5 +1,22 @@
 // Общий чат вне столов. Соединение держим, пока игрок в меню (чтобы считать непрочитанные), и закрываем за столом.
 // Подключается до app.js; функции вызываются позже, когда app.js уже загружен.
+
+// Черновики сообщений: набранное не должно пропадать, когда экран перерисовывается или игрок уходит и возвращается.
+const drafts = {};
+function keepDraft(input, key) {
+  input.value = drafts[key] || '';
+  input.addEventListener('input', () => { drafts[key] = input.value; });
+}
+function clearDraft(input, key) {
+  delete drafts[key];
+  if (input) input.value = '';
+}
+// Сервер не принял сообщение: возвращаем текст в поле, если там ещё не набрали новое.
+function restoreDraft(input, key, text) {
+  if (!input || input.value) return;
+  input.value = text;
+  drafts[key] = text;
+}
 const hall = { ws: null, msgs: [], admin: false, online: 0, unread: 0, retry: null, want: false, err: '' };
 
 function hallUrl() {
@@ -54,6 +71,10 @@ function onHall(msg) {
   } else if (msg.type === 'toast') {
     hallNote(msg.text, false);
   } else if (msg.type === 'error') {
+    if (msg.unsent) {
+      drafts.hall ||= msg.unsent;
+      restoreDraft($('hallIn'), 'hall', msg.unsent);
+    }
     if (msg.needSub) {
       hall.blocked = true; // без подписки в фоне не переподключаемся
       window.closeHall();
@@ -148,12 +169,13 @@ function showHall() {
   hall.unread = 0;
   window.paintHallUnread();
   const input = $('hallIn');
+  keepDraft(input, 'hall');
   const sendIt = () => {
     const text = input.value.trim();
     if (!text) return;
     if (!hall.ws || hall.ws.readyState !== WebSocket.OPEN) return hallNote('Нет связи с чатом, пробуем переподключиться…', true);
     hall.ws.send(JSON.stringify({ type: 'say', text }));
-    input.value = '';
+    clearDraft(input, 'hall');
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendIt(); } });
   $('hallSend').addEventListener('pointerdown', (e) => { e.preventDefault(); sendIt(); });

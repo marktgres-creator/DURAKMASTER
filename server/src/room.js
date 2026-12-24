@@ -663,6 +663,7 @@ export class Room {
   }
 
   async handle(ws, raw) {
+    let unsent; // текст чата: вернём его отправителю, если сообщение не принято
     try {
       if (typeof raw !== 'string' || raw.length > 8192) throw new Error('Неверное сообщение');
       const msg = JSON.parse(raw);
@@ -676,7 +677,11 @@ export class Room {
       const seat = room.players.findIndex((p) => p.id === user.id);
       if (seat < 0) throw new Error('Вы не в этой комнате');
 
-      if (msg.type === 'chat') return await this.chat(room, user, msg.text);
+      if (msg.type === 'chat') {
+        unsent = typeof msg.text === 'string' ? msg.text : undefined;
+        if (await this.chat(room, user, msg.text) === false) throw new Error('Не так быстро');
+        return;
+      }
       if (msg.type === 'report') return await this.reportPlayer(ws, room, user, msg);
       if (msg.type === 'friend') { // заявка в друзья сопернику по месту за столом (id игрокам не показываем)
         const p = room.players[msg.seat];
@@ -727,7 +732,7 @@ export class Room {
       }
       await this.commit(room);
     } catch (e) {
-      ws.send(JSON.stringify({ type: 'error', message: e.message, ...(e instanceof NeedSub ? { needSub: e.channels } : {}) }));
+      ws.send(JSON.stringify({ type: 'error', message: e.message, ...(unsent ? { unsent } : {}), ...(e instanceof NeedSub ? { needSub: e.channels } : {}) }));
     }
   }
 
@@ -865,7 +870,8 @@ export class Room {
   async chat(room, user, text) {
     if (typeof text !== 'string') throw new Error('Пустое сообщение');
     text = maskBad(text.replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX), (await this.live()).badWords);
-    if (!text || !this.throttle(user.id, 'chat')) return;
+    if (!text) return;
+    if (!this.throttle(user.id, 'chat')) return false;
     if ((room.mutes[user.id] || 0) > Date.now()) throw new Error('Вам временно запрещено писать в чат');
     const log = (await this.ctx.storage.get('chat')) || [];
     const entry = { by: user.id, name: user.name, text, t: Date.now() };

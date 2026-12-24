@@ -392,8 +392,10 @@ SCREENS.ticket = async ({ id }) => {
       <div class="row2"><button class="big ghost" id="tSendClose">Ответить и закрыть</button><button class="big" id="tSend">Ответить</button></div><div id="tMsg"></div></div>
     <button class="big ghost" id="tClose">Закрыть без ответа</button>`);
   bindUsers('support');
-  on('[data-tpl]', (d) => { $('tText').value = replies[Number(d.tpl)]; });
-  const send = async (close) => { try { await adminApi('ticket/reply', { id, text: $('tText').value, close }); showAdmin('support'); } catch (e) { say('tMsg', e.message, true); } };
+  const draft = `reply:${id}`;
+  keepDraft($('tText'), draft);
+  on('[data-tpl]', (d) => { $('tText').value = drafts[draft] = replies[Number(d.tpl)]; });
+  const send = async (close) => { try { await adminApi('ticket/reply', { id, text: $('tText').value, close }); clearDraft($('tText'), draft); showAdmin('support'); } catch (e) { say('tMsg', e.message, true); } };
   $('tSend').onclick = () => send(false);
   $('tSendClose').onclick = () => send(true);
   $('tClose').onclick = async () => { await adminApi('ticket/close', { id }); showAdmin('support'); };
@@ -441,12 +443,53 @@ SCREENS.spec = async ({ id }) => {
   let deadline = 0;
   const chat = [];
   const canTables = can('tables');
+  const draft = `spec:${id}`;
+  const send = (m) => {
+    if (specWs?.readyState !== 1) return false;
+    specWs.send(JSON.stringify(m));
+    return true;
+  };
+  const note = (text, cls) => {
+    const el = $('specNote') || $('aBody');
+    if (!el) return;
+    el.insertAdjacentHTML('afterbegin', `<div class="${cls}">${esc(text)}</div>`);
+    const added = el.firstElementChild;
+    setTimeout(() => added.remove(), 5000);
+  };
+  // Каркас строим один раз: поле ввода не пересоздаётся, поэтому текст, курсор и клавиатура остаются на месте.
+  const build = () => {
+    body(`<div id="specNote"></div><div id="specTop" class="stack"></div>
+      <div class="panel"><h3>Чат стола</h3><div class="specchat" id="specChat"></div>
+        <div class="addrow"><input class="field" id="specMsg" maxlength="200" placeholder="Сообщение от администрации" enterkeyhint="send" autocomplete="off"><button type="button" class="mini add" id="specSend">Отправить</button></div></div>
+      <p class="note">Игроки не видят, что вы смотрите. Ваши сообщения подписаны «🛡 Администрация». Действия пишутся в журнал.</p>`);
+    const input = $('specMsg');
+    keepDraft(input, draft);
+    const sendIt = () => {
+      const t = input.value.trim();
+      if (!t) return;
+      if (!send({ type: 'chat', text: t })) return note('Нет связи со столом, сообщение осталось в поле', 'err');
+      clearDraft(input, draft);
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendIt(); } });
+    $('specSend').addEventListener('pointerdown', (e) => e.preventDefault()); // клавиатура остаётся открытой
+    $('specSend').onclick = sendIt;
+    paintChat();
+  };
+  const paintChat = () => {
+    const box = $('specChat');
+    if (!box) return;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = chat.map((m) => `<div class="${m.admin ? 'adm' : ''}"><b>${esc(m.name)}</b> ${esc(m.text)}</div>`).join('') || '<div class="muted">Пока тихо</div>';
+    if (near) box.scrollTop = box.scrollHeight;
+  };
   const draw = () => {
     if (!$('aBody') || !v) return;
     const g = v.game;
     const pot = (v.opts?.stake || 0) * v.players.length;
     const role = (i) => (!g || g.over ? '' : `${i === g.attacker ? ' ⚔️ атакует' : ''}${i === g.defender ? ' 🛡 отбивается' : ''}${i === g.actor ? ' ⏳ ход' : ''}`);
-    body(`<div class="panel spechead"><div class="kv"><span>Стол</span><b>${esc(v.id)}${v.cup ? ` · 🏆 ${esc(v.cup.title)}` : ''}</b><span>Правила</span><b>${v.opts?.transfer ? 'переводной' : 'подкидной'}${v.opts?.cheat ? ', шулерный' : ''}, ${v.opts?.deckSize} карт${v.opts?.bots ? ', тренировка' : ''}</b>
+    if (!$('specTop')) build();
+    const deckOpen = !!$('specTop').querySelector('details')?.open;
+    $('specTop').innerHTML = `<div class="panel spechead"><div class="kv"><span>Стол</span><b>${esc(v.id)}${v.cup ? ` · 🏆 ${esc(v.cup.title)}` : ''}</b><span>Правила</span><b>${v.opts?.transfer ? 'переводной' : 'подкидной'}${v.opts?.cheat ? ', шулерный' : ''}, ${v.opts?.deckSize} карт${v.opts?.bots ? ', тренировка' : ''}</b>
         <span>Ставка / банк</span><b>${v.opts?.stake ? `${aUsd(v.opts.stake)} / ${aUsd(pot)} $` : 'бесплатно'}</b><span>Партия</span><b>№${v.round}${v.paused != null ? ` · ⏸ пауза${v.paused ? `: ${esc(v.paused)}` : ''}` : ''}${g?.over ? ' · окончена' : ''}</b>
         <span>Ход</span><b id="specTimer">—</b><span>Ходов в журнале</span><b>${v.moves}</b></div>
       ${canTables ? `<div class="acts wrap">${v.paused != null ? '<button class="mini add" data-sa="resume">▶ Продолжить</button>' : '<button class="mini" data-sa="pause">⏸ Пауза</button>'}<button class="mini danger" data-sa="close">Закрыть с возвратом ставок</button></div>` : ''}</div>
@@ -455,15 +498,10 @@ SCREENS.spec = async ({ id }) => {
         ${p.bot ? '' : `<div class="acts"><button class="mini" data-pa="${p.muted ? 'unmute' : 'mute'}" data-u="${p.id}">${p.muted ? 'Разрешить чат' : 'Без чата'}</button><button class="mini danger" data-pa="kick" data-u="${p.id}">Убрать со стола</button></div>`}</div>`).join('')}</div>
       ${g ? `<div class="panel"><h3>Стол</h3><div class="rvtable">${g.table.length ? g.table.map((p) => `<div class="rvpair">${mini(p.a, p.x ? 'cheat' : '')}${p.d ? mini(p.d, p.y ? 'cheat' : '') : ''}</div>`).join('') : '<span class="muted">пусто</span>'}</div>
         <div class="kv"><span>Козырь</span><b>${mini(g.trumpCard)}</b><span>В колоде</span><b>${g.deck.length}</b><span>В отбое</span><b>${g.discarded}</b>${g.taking ? '<span>Защитник</span><b>берёт</b>' : ''}${g.lastCatch ? `<span>Шулер</span><b>${g.lastCatch.ok ? `пойман: ${esc(v.players[g.lastCatch.who]?.name || '')}` : `ложное обвинение от ${esc(v.players[g.lastCatch.by]?.name || '')}`}</b>` : ''}</div>
-        <details><summary>Колода по порядку (${g.deck.length})</summary><div class="cards">${g.deck.map((c) => mini(c)).join('')}</div></details>${v.opts?.cheat ? '<p class="note">Красным — карты, сыгранные не по правилам (видно только здесь).</p>' : ''}</div>` : ''}
-      <div class="panel"><h3>Чат стола</h3><div class="specchat" id="specChat">${chat.map((m) => `<div class="${m.admin ? 'adm' : ''}"><b>${esc(m.name)}</b> ${esc(m.text)}</div>`).join('') || '<div class="muted">Пока тихо</div>'}</div>
-        <div class="addrow"><input class="field" id="specMsg" maxlength="200" placeholder="Сообщение от администрации"><button class="mini add" id="specSend">Отправить</button></div></div>
-      <p class="note">Игроки не видят, что вы смотрите. Ваши сообщения подписаны «🛡 Администрация». Действия пишутся в журнал.</p>`);
+        <details><summary>Колода по порядку (${g.deck.length})</summary><div class="cards">${g.deck.map((c) => mini(c)).join('')}</div></details>${v.opts?.cheat ? '<p class="note">Красным — карты, сыгранные не по правилам (видно только здесь).</p>' : ''}</div>` : ''}`;
+    const deck = $('specTop').querySelector('details');
+    if (deck) deck.open = deckOpen;
     bindUsers('tables');
-    const box = $('specChat');
-    if (box) box.scrollTop = box.scrollHeight;
-    const send = (m) => specWs?.readyState === 1 && specWs.send(JSON.stringify(m));
-    $('specSend').onclick = () => { const t = $('specMsg').value.trim(); if (t) { send({ type: 'chat', text: t }); $('specMsg').value = ''; } };
     on('[data-sa]', async (d) => {
       const reason = d.sa === 'resume' ? '' : await askText(d.sa === 'close' ? 'Закрыть стол и вернуть ставки? Причина для игроков:' : 'Причина паузы для игроков:', 'проверка');
       if (reason == null) return;
@@ -482,10 +520,10 @@ SCREENS.spec = async ({ id }) => {
     specWs.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.type === 'spec') { v = m; deadline = Date.now() + (m.timeLeft || 0); draw(); }
-      else if (m.type === 'chatlog') { chat.splice(0, chat.length, ...m.messages); draw(); }
-      else if (m.type === 'chat') { chat.push(m.msg); if (chat.length > 80) chat.shift(); draw(); }
-      else if (m.type === 'toast' && $('aBody')) $('aBody').insertAdjacentHTML('afterbegin', `<div class="note ok">${esc(m.text)}</div>`);
-      else if (m.type === 'error' && $('aBody')) $('aBody').insertAdjacentHTML('afterbegin', `<div class="err">${esc(m.message)}</div>`);
+      else if (m.type === 'chatlog') { chat.splice(0, chat.length, ...m.messages); paintChat(); }
+      else if (m.type === 'chat') { chat.push(m.msg); if (chat.length > 80) chat.shift(); paintChat(); }
+      else if (m.type === 'toast') note(m.text, 'note ok');
+      else if (m.type === 'error') note(m.message, 'err');
     };
     specWs.onclose = () => { if (screenEl.dataset.view === 'admin' && $('aBody')) setTimeout(() => specWs && open(), 2000); };
   };

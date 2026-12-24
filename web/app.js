@@ -54,7 +54,9 @@ function syncOrder() {
 }
 
 function send(msg) {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+  if (socket?.readyState !== WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(msg));
+  return true;
 }
 
 let reconnect;
@@ -75,7 +77,10 @@ function connect() {
   socket.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.type === 'error' && msg.needSub) return onNeedSub(msg.needSub);
-    if (msg.type === 'error') return onError(msg.message);
+    if (msg.type === 'error') {
+      if (msg.unsent) restoreDraft(chatInput, 'table', msg.unsent);
+      return onError(msg.message);
+    }
     if (msg.type === 'chatlog') return loadChat(msg.messages);
     if (msg.type === 'chat') return onChat(msg.msg);
     if (msg.type === 'reaction') return showReaction(msg.seat, msg.id);
@@ -165,7 +170,7 @@ const chatInput = chatBox.querySelector('input');
 function sendChat() {
   const text = chatInput.value.trim();
   if (!text) return;
-  send({ type: 'chat', text });
+  if (!send({ type: 'chat', text })) return flash('Нет связи, сообщение осталось в поле');
   chatInput.value = '';
 }
 chatInput.addEventListener('keydown', (e) => {
